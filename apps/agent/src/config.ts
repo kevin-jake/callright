@@ -3,7 +3,8 @@ import { buildInboundOrgRouteMap, parseInboundOrgRoutes } from './services/inbou
 
 loadEnv({ override: true, quiet: true });
 
-export type TelephonyProviderName = 'twilio' | 'plivo' | 'asterisk';
+export type { TelephonyProviderName } from './services/telephony/types';
+import type { TelephonyProviderName } from './services/telephony/types';
 
 function stripTrailingSlash(value: string): string {
   return value.endsWith('/') ? value.slice(0, -1) : value;
@@ -278,7 +279,7 @@ const rawBillingUsageIngestUrl = stripTrailingSlash(process.env.BILLING_USAGE_IN
 const billingUsageIngestUrl = normalizeHostedServiceUrl(rawBillingUsageIngestUrl) || rawBillingUsageIngestUrl;
 const telephonyProvider = (() => {
   const explicit = (process.env.TELEPHONY_PROVIDER || '').toLowerCase();
-  if (explicit === 'twilio' || explicit === 'plivo' || explicit === 'asterisk') {
+  if (explicit === 'twilio' || explicit === 'plivo' || explicit === 'asterisk' || explicit === 'phone') {
     return explicit as TelephonyProviderName;
   }
   if (process.env.PLIVO_AUTH_ID) {
@@ -401,6 +402,11 @@ export const config = {
     externalMediaPort: optionalInt(process.env.ASTERISK_EXTERNAL_MEDIA_PORT),
     outboundEndpointTemplate:
       process.env.ASTERISK_OUTBOUND_ENDPOINT_TEMPLATE || 'PJSIP/{to}@{endpoint}',
+  },
+  phone: {
+    adbPath: process.env.PHONE_ADB_PATH || 'adb',
+    adbSerial: process.env.PHONE_ADB_SERIAL || '',
+    alsaDevice: process.env.PHONE_ALSA_DEVICE || 'default',
   },
   elevenlabs: {
     apiKey: process.env.ELEVENLABS_API_KEY || '',

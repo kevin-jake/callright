@@ -62,7 +62,6 @@ export class GeminiLiveBridge {
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         speechConfig: {
-          languageCode: config.gemini.languageCode,
           voiceConfig: {
             prebuiltVoiceConfig: {
               voiceName: config.gemini.voiceName,

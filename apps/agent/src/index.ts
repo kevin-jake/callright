@@ -6,6 +6,7 @@ import { ReceptionistAgent } from './agents/receptionist';
 import { OutboundAgent } from './agents/outbound';
 import { GeminiLiveBridge } from './services/gemini-live';
 import { AsteriskAriRuntime } from './services/asterisk/ari-runtime';
+import { PhoneLineRuntime, type PhoneRuntimeHandlers } from './services/phone/phone-runtime';
 import { ToolService } from './services/tools';
 import { prisma } from './services/prisma';
 import { createMediaStreamToken, verifyMediaStreamToken } from './services/media-stream-token';
@@ -834,7 +835,7 @@ function startGeminiConversation(callSession: CallSession): void {
   }
 
   bridge.sendTextInstruction(
-    "The phone call has just connected. Greet the caller in natural English or the caller's preferred language, then ask how you can help.",
+    "The phone call has just connected. Greet the caller briefly in natural Taglish, then ask how you can help. From then on, reply in the language the caller uses: Tagalog, Taglish or English.",
   );
 }
 
@@ -1227,9 +1228,31 @@ async function handleAsteriskStreamMessage(ws: WebSocket, _rawData?: Buffer): Pr
 }
 
 let asteriskRuntime: AsteriskAriRuntime | null = null;
+let phoneRuntime: PhoneLineRuntime | null = null;
 
 function getRuntimeTelephonyStatus(): TelephonyProviderStatus {
   const baseStatus = telephony.getStatus();
+
+  if (phoneRuntime) {
+    const snapshot = phoneRuntime.getStatusSnapshot();
+    const ready = snapshot.connected && Boolean(config.gemini.apiKey);
+    return {
+      ...baseStatus,
+      ready,
+      liveMediaReady: ready,
+      health: ready ? 'ready' : 'configuration_required',
+      message: !config.gemini.apiKey
+        ? 'GEMINI_API_KEY is required; calls are left to forward until it is set.'
+        : snapshot.connected
+          ? 'Phone is connected over adb and ready.'
+          : `Phone is not reachable over adb: ${snapshot.lastError || 'waiting for first poll'}`,
+      details: [
+        ...baseStatus.details,
+        { label: 'adb', value: snapshot.connected ? 'connected' : 'disconnected' },
+        { label: 'Active calls', value: String(snapshot.activeCallCount) },
+      ],
+    };
+  }
 
   if (baseStatus.provider !== 'asterisk' || !asteriskRuntime) {
     return baseStatus;
@@ -1268,99 +1291,103 @@ function getRuntimeTelephonyStatus(): TelephonyProviderStatus {
   };
 }
 
-if (telephony.getProvider() === 'asterisk') {
-  asteriskRuntime = new AsteriskAriRuntime({
-    onAudioFrame: ({ providerCallId, mulawBase64 }) => {
-      const session = findSessionByProviderCallId(providerCallId);
-      if (!session) {
-        return;
-      }
+const liveCallHandlers: PhoneRuntimeHandlers = {
+  onAudioFrame: ({ providerCallId, mulawBase64 }) => {
+    const session = findSessionByProviderCallId(providerCallId);
+    if (!session) {
+      return;
+    }
 
-      liveBridges.get(session.id)?.sendMulawAudio(mulawBase64);
-    },
-    onCallEnded: async ({ providerCallId, reason }) => {
-      const session = findSessionByProviderCallId(providerCallId);
-      if (!session) {
-        return;
-      }
+    liveBridges.get(session.id)?.sendMulawAudio(mulawBase64);
+  },
+  onCallEnded: async ({ providerCallId, reason }) => {
+    const session = findSessionByProviderCallId(providerCallId);
+    if (!session) {
+      return;
+    }
 
-      createLiveHooks(session).onAction({
-        type: 'asterisk_call_ended',
-        description: reason,
-        timestamp: new Date().toISOString(),
+    createLiveHooks(session).onAction({
+      type: `${telephony.getProvider()}_call_ended`,
+      description: reason,
+      timestamp: new Date().toISOString(),
+    });
+
+    await endCall(session.id);
+  },
+  onCallPreflight: async ({
+    providerCallId,
+    direction,
+    orgId: callbackOrgId,
+    routeKey,
+  }) => {
+    const session = findSessionByProviderCallId(providerCallId);
+    const resolvedOrgId = session
+      ? getSessionOrgId(session)
+      : direction === 'inbound'
+        ? resolveInboundOrgId({
+            deploymentMode: config.deployment.mode,
+            defaultOrgId: config.deployment.defaultOrgId,
+            provider: 'asterisk',
+            event: {},
+            routes: config.telephony.inboundOrgRoutes,
+            fallbackRouteKey: routeKey || getAsteriskInboundRouteFallback(),
+          })
+        : callbackOrgId || (config.deployment.mode === 'self_hosted' ? config.deployment.defaultOrgId : undefined);
+    if (!resolvedOrgId) {
+      throw new Error(direction === 'inbound' ? 'Unknown hosted Asterisk inbound route' : 'Unknown hosted Asterisk outbound org');
+    }
+
+    const releaseReservation = session ? () => undefined : reserveHostedCallStart(resolvedOrgId);
+    try {
+      const billingAllowed = await ensureBillingAllowsCall(resolvedOrgId);
+      if (!billingAllowed) {
+        throw new Error('Hosted usage requires an active billing subscription before Asterisk live calls can start.');
+      }
+      return { orgId: resolvedOrgId, releaseReservation };
+    } catch (error) {
+      releaseReservation();
+      throw error;
+    }
+  },
+  onCallReady: async ({
+    providerCallId,
+    phone,
+    direction,
+    orgId,
+    transport,
+  }) => {
+    let session = findSessionByProviderCallId(providerCallId);
+    const billingAuthorizedAt = new Date();
+
+    if (session && getSessionOrgId(session) !== orgId) {
+      throw new Error('Asterisk call session belongs to another organization');
+    }
+
+    if (!session) {
+      session = await ensureCallSession({
+        phone,
+        direction,
+        providerCallId,
+        orgId,
+        billingAuthorizedAt,
       });
+    } else if (!session.billingAuthorizedAt) {
+      session.billingAuthorizedAt = billingAuthorizedAt;
+      await persistCallSession(session).catch((error) => {
+        console.error('[Call] Failed to persist Asterisk billing authorization:', error);
+      });
+    }
 
-      await endCall(session.id);
-    },
-    onCallPreflight: async ({
-      providerCallId,
-      direction,
-      orgId: callbackOrgId,
-      routeKey,
-    }) => {
-      const session = findSessionByProviderCallId(providerCallId);
-      const resolvedOrgId = session
-        ? getSessionOrgId(session)
-        : direction === 'inbound'
-          ? resolveInboundOrgId({
-              deploymentMode: config.deployment.mode,
-              defaultOrgId: config.deployment.defaultOrgId,
-              provider: 'asterisk',
-              event: {},
-              routes: config.telephony.inboundOrgRoutes,
-              fallbackRouteKey: routeKey || getAsteriskInboundRouteFallback(),
-            })
-          : callbackOrgId || (config.deployment.mode === 'self_hosted' ? config.deployment.defaultOrgId : undefined);
-      if (!resolvedOrgId) {
-        throw new Error(direction === 'inbound' ? 'Unknown hosted Asterisk inbound route' : 'Unknown hosted Asterisk outbound org');
-      }
+    await hydrateCallMetadataFromProvider(session);
+    await ensureGeminiBridge(session, transport);
+    startGeminiConversation(session);
+  },
+};
 
-      const releaseReservation = session ? () => undefined : reserveHostedCallStart(resolvedOrgId);
-      try {
-        const billingAllowed = await ensureBillingAllowsCall(resolvedOrgId);
-        if (!billingAllowed) {
-          throw new Error('Hosted usage requires an active billing subscription before Asterisk live calls can start.');
-        }
-        return { orgId: resolvedOrgId, releaseReservation };
-      } catch (error) {
-        releaseReservation();
-        throw error;
-      }
-    },
-    onCallReady: async ({
-      providerCallId,
-      phone,
-      direction,
-      orgId,
-      transport,
-    }) => {
-      let session = findSessionByProviderCallId(providerCallId);
-      const billingAuthorizedAt = new Date();
-
-      if (session && getSessionOrgId(session) !== orgId) {
-        throw new Error('Asterisk call session belongs to another organization');
-      }
-
-      if (!session) {
-        session = await ensureCallSession({
-          phone,
-          direction,
-          providerCallId,
-          orgId,
-          billingAuthorizedAt,
-        });
-      } else if (!session.billingAuthorizedAt) {
-        session.billingAuthorizedAt = billingAuthorizedAt;
-        await persistCallSession(session).catch((error) => {
-          console.error('[Call] Failed to persist Asterisk billing authorization:', error);
-        });
-      }
-
-      await hydrateCallMetadataFromProvider(session);
-      await ensureGeminiBridge(session, transport);
-      startGeminiConversation(session);
-    },
-  });
+if (telephony.getProvider() === 'asterisk') {
+  asteriskRuntime = new AsteriskAriRuntime(liveCallHandlers);
+} else if (telephony.getProvider() === 'phone') {
+  phoneRuntime = new PhoneLineRuntime(liveCallHandlers);
 }
 
 assertStartupSecurity();
@@ -1675,6 +1702,7 @@ server.listen(config.server.port, async () => {
     console.error('[Billing] Failed to flush pending hosted usage on startup:', error);
   });
   await asteriskRuntime?.start();
+  await phoneRuntime?.start();
   const telephonyStatus = getRuntimeTelephonyStatus();
   console.log('');
   console.log('============================================');
@@ -1694,7 +1722,9 @@ server.listen(config.server.port, async () => {
   console.log(`  Business: ${config.business.name}`);
   console.log(`  Mode:  ${config.gemini.apiKey ? `LIVE (${config.gemini.liveModel})` : 'SIMULATION (no GEMINI_API_KEY)'}`);
   console.log(`  Telephony status: ${telephonyStatus.message}`);
-  if (telephony.getProvider() === 'asterisk') {
+  if (telephony.getProvider() === 'phone') {
+    console.log('  Webhook: not used (adb phone runtime)');
+  } else if (telephony.getProvider() === 'asterisk') {
     console.log('  Webhook: not used (ARI websocket runtime)');
     console.log('  Status:  not used (ARI websocket runtime)');
   } else {
@@ -1710,7 +1740,7 @@ process.on('SIGINT', () => {
   console.log('\n[Agent] Shutting down...');
   const shutdown = Array.from(activeCalls.keys()).map((id) => endCall(id));
   Promise.allSettled(shutdown).finally(() => {
-    const stopRuntime = asteriskRuntime ? asteriskRuntime.stop() : Promise.resolve();
+    const stopRuntime = Promise.allSettled([asteriskRuntime?.stop(), phoneRuntime?.stop()]);
     void stopRuntime.finally(() => {
       server.close(() => process.exit(0));
     });

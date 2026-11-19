@@ -1,5 +1,6 @@
 import { config } from '../config';
 import { AsteriskTelephonyAdapter } from './telephony/providers/asterisk';
+import { PhoneTelephonyAdapter } from './telephony/providers/phone';
 import { PlivoTelephonyAdapter } from './telephony/providers/plivo';
 import { TwilioTelephonyAdapter } from './telephony/providers/twilio';
 import type {
@@ -33,6 +34,8 @@ function createTelephonyProvider(): TelephonyProviderAdapter {
       return new PlivoTelephonyAdapter();
     case 'asterisk':
       return new AsteriskTelephonyAdapter();
+    case 'phone':
+      return new PhoneTelephonyAdapter();
     case 'twilio':
     default:
       return new TwilioTelephonyAdapter();
@@ -55,6 +58,7 @@ export class TelephonyService {
       new TwilioTelephonyAdapter(),
       new PlivoTelephonyAdapter(),
       new AsteriskTelephonyAdapter(),
+      new PhoneTelephonyAdapter(),
     ];
 
     return providers.map((provider) => {

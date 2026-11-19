@@ -1,4 +1,4 @@
-export type TelephonyProviderName = 'twilio' | 'plivo' | 'asterisk';
+export type TelephonyProviderName = 'twilio' | 'plivo' | 'asterisk' | 'phone';
 
 export interface TelephonyCallInfo {
   sid?: string;
@@ -48,7 +48,7 @@ export interface TelephonyProviderStatus {
   configured: boolean;
   ready: boolean;
   health: 'ready' | 'configuration_required' | 'foundation_only';
-  controlMode: 'webhook' | 'ari';
+  controlMode: 'webhook' | 'ari' | 'adb';
   liveMediaReady: boolean;
   entryPoint: string | null;
   message: string;

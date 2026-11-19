@@ -66,7 +66,7 @@ describe('config', () => {
   });
 
   it('should expose a supported telephony provider contract', () => {
-    expect(['twilio', 'plivo', 'asterisk']).toContain(config.telephony.provider);
+    expect(['twilio', 'plivo', 'asterisk', 'phone']).toContain(config.telephony.provider);
     expect(typeof config.asterisk.ariApplication).toBe('string');
     expect(typeof config.asterisk.eventPath).toBe('string');
     expect(typeof config.asterisk.outboundEndpointTemplate).toBe('string');

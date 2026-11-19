@@ -1,5 +1,14 @@
 # Phase 3: Phone runtime and first AI call
 
+Status (2026-11-19): code done, build passes, 83/83 tests pass. **Live call not done yet**: needs the phase 2 audio hardware and a `GEMINI_API_KEY`.
+
+Differences from the plan below:
+- The greeting audio Gemini produces before the line is up is held and played right after `keyevent 5`, so it isn't lost.
+- If the preflight fails, the Gemini key is missing, or the session fails to open, the phone is left ringing so carrier forwarding takes the call. The runtime asks only once per ring.
+- Dual-SIM: the parser reads the busiest SIM slot, not always the first block.
+- Config added now: `PHONE_ADB_PATH` (on WSL, point it at the Windows `adb.exe`), `PHONE_ADB_SERIAL`, `PHONE_ALSA_DEVICE`. The owner number and daily cap move to phase 4, where they are used.
+- `TelephonyProviderName` is now defined once, in `services/telephony/types.ts`; `config.ts` re-exports it.
+
 ## New files: `apps/agent/src/services/phone/`
 
 ### `phone-runtime.ts`: `PhoneLineRuntime`
