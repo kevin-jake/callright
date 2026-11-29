@@ -67,7 +67,7 @@ MAX_CALL_DURATION_MIN=5
 
 **Pass (2026-11-30).** First live AI call answered on the first try, unattended.
 
-Call `call-1795971921469-896`: inbound from `09760255475`, `status=completed`, `duration=145`,
+Call `call-1795971921469-896`: inbound from the test handset (number masked), `status=completed`, `duration=145`,
 contact auto-created. Answered in Taglish and held a conversation; barge-in cut the agent's speech
 (both confirmed by the caller). Hanging up ended the session and wrote the record.
 `npm run test:agent` 87/87, `npm run build:agent` clean.
