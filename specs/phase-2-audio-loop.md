@@ -21,5 +21,35 @@ Buy: a USB sound card with mic-in and headphone-out, a CTIA headset splitter, an
 ## Pass
 Clean speech in both directions. Write down the ALSA card name and the mixer levels here.
 
+
 ## Results
-_(fill in)_
+
+**Pass (2026-11-30, on `agentbox`).** Clean speech both ways over Bluetooth HFP. No sound card and no 3.5 mm wiring: the card was plugged in at first, then removed.
+
+Hardware as tested: OnePlus Nord 5G (`ro.product.model=DN2103`, `OP515BL1`, Android 13 / SDK 33, BT `D0:49:7C:A4:30:7E`) on USB for `adb` and Bluetooth for audio. The host is `agentbox` itself, **not** the `personal-ubuntu` container: the repo, Node and Bluetooth are all on the host, and the container has no checkout. The note above about passing the PipeWire socket into the container is therefore not what was tested.
+
+### Audio path
+There is no ALSA card and no mixer level to write down. HFP audio appears as two **dynamic PipeWire nodes that exist only while a call is up**:
+
+| Direction | Node |
+|---|---|
+| Caller → agent | `bluez_input.D0_49_7C_A4_30_7E.0` |
+| Agent → caller | `bluez_output.D0_49_7C_A4_30_7E.1` |
+
+Caller→agent, speaking normally: `rms 0.064–0.097`, **0.0 % clipped**, zero-crossing ~150 Hz on voiced speech. Levels needed no tuning; leave volumes at 1.0. Agent→caller confirmed by ear with a 1 kHz tone.
+
+### Three things that will bite phase 3
+1. **Target nodes by name, never by id.** `pw-record` / `pw-play --target` match the node *name* or `object.serial`, not the `object.id` that `pw-cli ls Node` prints. An id fails **silently** and falls back to the default device — which on this box is a built-in mic emitting full-scale noise, so it looks like working-but-clipped call audio. This produced several rounds of false findings.
+2. **WirePlumber auto-links the default source into the HFP uplink.** Correct hands-free behaviour, wrong here: the laptop mic was being sent to the caller. The runtime must own the sink exclusively — mute the internal mic and drop any `alsa_input.*:capture_F* -> bluez_output.*:input_F*` links before playing.
+3. **The `.0` / `.1` suffixes are per-call dynamic indices.** `PHONE_ALSA_DEVICE` cannot be a static string; resolve node names at call time.
+
+### Codec
+Both negotiate. mSBC gives **16 kHz** (`+BCS: 2`, `codec=MSBC`), CVSD gives 8 kHz; SCO reports `read_mtu=96 write_mtu=96` either way. The bidirectional pass above was on CVSD; the one clean mSBC capture was also good. Since the link can carry 16 kHz, phase 3's 8 kHz mulaw hop now means discarding half the band before Gemini ever sees it — revisit that `// shortcut:`.
+
+### Also confirmed here
+- Ring detection: `dumpsys telephony.registry` → `mCallState` (1 = ringing, 2 = offhook) and `mCallIncomingNumber`. Dual-SIM does print two blocks (slot 0 GOMO in service, slot 1 `POWER_OFF`), so reading the busiest slot is right.
+- Answer: `adb shell input keyevent 5` works. Caller ID also arrives over HFP (`+CLCC: 1,1,4,0,0,"<number>",129`) without adb.
+- **VoLTE confirmed** on GOMO: LTE, `availableServices=[VOICE,SMS,VIDEO]` on the CS domain, `mVopsSupport=3`. Closes the phase 1 open risk.
+
+### Not yet durable
+The working setup is a **hand-started wireplumber** with a local drop-in (`bluez5.roles = [ hfp_hf hsp_hs a2dp_sink ]`, native backend, `bluez5.codecs = [ cvsd sbc ]`) plus a runtime mic mute and unlink. `wireplumber.service` did not bring HFP up, and the `/etc/nixos` drop-in was not taking effect (it still registered `HFPAG`, i.e. default roles). None of this survives a reboot yet.
