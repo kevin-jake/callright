@@ -1,10 +1,13 @@
 # Phase 2: Audio loop
 
-> **Change (2026-11-29):** the line phone is now the OnePlus Nord 5G, which has no headset jack, so call audio goes over **Bluetooth HFP**. The laptop or Pi acts as the hands-free unit, PipeWire + BlueZ with role `hfp_hf`. `adb` still detects rings, answers, hangs up and sends SMS over USB, and USB also charges the phone. The code needs no change: point `PHONE_ALSA_DEVICE` at the PipeWire Bluetooth input and output. The sound card wiring below is kept only as a fallback, through a USB-C to 3.5 mm adapter with charging passthrough and wireless `adb`.
+> **Change (2026-11-29):** the line phone is now the OnePlus Nord 5G, which has no headset jack, so call audio goes over **Bluetooth HFP**. The laptop or Pi acts as the hands-free unit, PipeWire + BlueZ with role `hfp_hf`. `adb` still detects rings, answers, hangs up and sends SMS over USB, and USB also charges the phone. The sound card wiring below is kept only as a fallback, through a USB-C to 3.5 mm adapter with charging passthrough and wireless `adb`.
 >
-> Dev setup: the agent runs in the Incus container `personal-ubuntu` on host `agentbox`. Bluetooth (Intel AX201, `hci0`) and PipeWire run **on the host**. The PipeWire socket is passed into the container so `arecord`/`aplay` can reach the Bluetooth nodes.
+> **Superseded by the Results below (2026-11-30).** Two things in the plan turned out wrong:
+> - *"The code needs no change: point `PHONE_ALSA_DEVICE` at the PipeWire Bluetooth input and output."* There is no such device. HFP audio is a pair of PipeWire nodes that exist only during a call, with a per-call index in the name, so the code did change — `PHONE_ALSA_DEVICE` is gone and the runtime resolves node names at answer time.
+> - *"The agent runs in the Incus container `personal-ubuntu`, with the PipeWire socket passed in."* It does not. **The agent runs directly on the host `agentbox`**, where the repo, Node, Bluetooth (Intel AX201, `hci0`) and PipeWire all already are; the container has no checkout and no Node. No socket is passed anywhere. Phase 6 should plan on a single host, not host-plus-container.
+>
 > Test: pair the Nord, call it, `keyevent 5`, confirm audio routes to Bluetooth, then do steps 2–4 below against the Bluetooth nodes.
-> Risk: if Bluetooth drops mid-call, the phone moves audio to its earpiece and the agent goes silent. Phase 3 needs a "no Bluetooth audio within N s → hang up" guard.
+> Risk: if Bluetooth drops mid-call, the phone moves audio to its earpiece and the agent goes silent. Still **not implemented** after phase 3 — the "no Bluetooth audio within N s → hang up" guard is owed by phase 4.
 
 Buy: a USB sound card with mic-in and headphone-out, a CTIA headset splitter, and two 3.5 mm cables.
 
