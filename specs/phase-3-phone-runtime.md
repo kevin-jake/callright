@@ -1,12 +1,24 @@
 # Phase 3: Phone runtime and first AI call
 
-Status (2026-11-19): code done, build passes, 83/83 tests pass. **Live call not done yet**: needs the phase 2 audio hardware and a `GEMINI_API_KEY`.
+Status (2026-11-30): code done and reworked for the real Bluetooth audio path, build passes, 87/87 tests pass. **Live call still not done**: needs a `GEMINI_API_KEY`. The phase 2 hardware question is settled — no sound card, HFP over Bluetooth.
 
-Differences from the plan below:
+## Rework after phase 2 (2026-11-30)
+
+Phase 2 found that the audio path is not ALSA, so the parts of the plan below that use `arecord`/`aplay` against `PHONE_ALSA_DEVICE` are superseded. See `specs/phase-2-audio-loop.md` for the measurements.
+
+- **`PHONE_ALSA_DEVICE` is gone**, replaced by optional `PHONE_AUDIO_SOURCE` / `PHONE_AUDIO_SINK`. Empty (the default) means find the nodes by their `bluez_input.` / `bluez_output.` prefix. A static device name cannot work: the nodes exist only while a call is up and their names carry a per-call index.
+- **Audio in/out is `pw-cat`, not `arecord`/`aplay`** (`-r`/`-p --raw --target <name> --rate 8000 --channels 1 --format s16 --latency 20ms -`). `--target` must be a node **name**; passing an `object.id` is accepted and silently ignored, falling back to the default device.
+- **Node resolution happens after `keyevent 5`**, polling up to 8 s, because SCO opens a beat after the answer. The held greeting is flushed only once the sink is known.
+- **The runtime claims the sink.** Wireplumber's hands-free policy links the default source into the HFP uplink, which transmits this box's microphone to the caller; `parseLinksInto` finds those links and drops them before anything is played.
+- **A failure after answering hangs up** (`keyevent 6`) instead of leaving the caller in silence. The leave-it-ringing-for-forwarding behaviour still applies to everything before the answer.
+- New pure functions with tests: `parseBluezNodeNames`, `parseLinksInto`.
+- Host dependency: this needs PipeWire with `bluez5.roles` including `hfp_hf`, declared in `/etc/nixos` on `agentbox` (outside this repo).
+
+Differences from the original plan:
 - The greeting audio Gemini produces before the line is up is held and played right after `keyevent 5`, so it isn't lost.
 - If the preflight fails, the Gemini key is missing, or the session fails to open, the phone is left ringing so carrier forwarding takes the call. The runtime asks only once per ring.
 - Dual-SIM: the parser reads the busiest SIM slot, not always the first block.
-- Config added now: `PHONE_ADB_PATH` (on WSL, point it at the Windows `adb.exe`), `PHONE_ADB_SERIAL`, `PHONE_ALSA_DEVICE`. The owner number and daily cap move to phase 4, where they are used.
+- Config added now: `PHONE_ADB_PATH` (on WSL, point it at the Windows `adb.exe`), `PHONE_ADB_SERIAL`, and the audio node overrides above. The owner number and daily cap move to phase 4, where they are used.
 - `TelephonyProviderName` is now defined once, in `services/telephony/types.ts`; `config.ts` re-exports it.
 
 ## New files: `apps/agent/src/services/phone/`

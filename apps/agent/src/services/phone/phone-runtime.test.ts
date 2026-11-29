@@ -2,7 +2,14 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { config } from '../../config';
-import { PhoneLineRuntime, parseTelephonyRegistry, type PhoneDeps, type PhoneRuntimeHandlers } from './phone-runtime';
+import {
+  PhoneLineRuntime,
+  parseBluezNodeNames,
+  parseLinksInto,
+  parseTelephonyRegistry,
+  type PhoneDeps,
+  type PhoneRuntimeHandlers,
+} from './phone-runtime';
 
 // Shape captured from a OnePlus Nord (Android 13); dual-SIM prints one block per slot.
 const registry = (state: number, number = '') => `
@@ -54,10 +61,15 @@ function setup(options: { preflight?: () => Promise<{ orgId: string }> } = {}) {
       log.push(args.join(' '));
       return '';
     },
-    spawnAudio: (command) => {
-      log.push(`spawn ${command}`);
+    listNodes: async () => '"bluez_input.D0_49_7C_A4_30_7E.0" "bluez_output.D0_49_7C_A4_30_7E.1"',
+    listLinks: async () => '',
+    unlink: async (from, to) => {
+      log.push(`unlink ${from} -> ${to}`);
+    },
+    spawnAudio: (kind, node) => {
+      log.push(`spawn ${kind} ${node}`);
       const proc = fakeProcess();
-      if (command === 'arecord') {
+      if (kind === 'record') {
         recorders.push(proc);
       }
       return proc as never;
@@ -92,7 +104,13 @@ describe('PhoneLineRuntime', () => {
       const { runtime, log, frames, recorders, setState } = setup();
       setState(registry(1, '09171234567'));
       await runtime.poll();
-      expect(log).toEqual(['preflight 09171234567', 'ready', 'input keyevent 5', 'spawn aplay', 'spawn arecord']);
+      expect(log).toEqual([
+        'preflight 09171234567',
+        'ready',
+        'input keyevent 5',
+        'spawn play bluez_output.D0_49_7C_A4_30_7E.1',
+        'spawn record bluez_input.D0_49_7C_A4_30_7E.0',
+      ]);
 
       recorders[0].stdout.write(Buffer.alloc(320 * 2 + 10)); // two 20 ms frames plus a remainder
       await new Promise((resolve) => setImmediate(resolve));
@@ -147,5 +165,55 @@ describe('PhoneLineRuntime', () => {
     } finally {
       config.gemini.apiKey = originalKey;
     }
+  });
+});
+
+// Real `pw-cli ls Node` fragment: the trailing index is assigned per call, so it cannot be
+// hardcoded, and the built-in devices must not be mistaken for the phone.
+describe('parseBluezNodeNames', () => {
+  const sample = `
+	id 50, type PipeWire:Interface:Node/3
+ 		node.name = "alsa_output.pci-0000_00_1f.3.analog-stereo"
+	id 82, type PipeWire:Interface:Node/3
+ 		node.name = "bluez_input.D0_49_7C_A4_30_7E.0"
+	id 38, type PipeWire:Interface:Node/3
+ 		node.name = "bluez_output.D0_49_7C_A4_30_7E.1"
+`;
+
+  it('finds the HFP pair and ignores the built-in card', () => {
+    expect(parseBluezNodeNames(sample)).toEqual({
+      source: 'bluez_input.D0_49_7C_A4_30_7E.0',
+      sink: 'bluez_output.D0_49_7C_A4_30_7E.1',
+    });
+  });
+
+  it('reports nothing when no call is up, so the caller waits instead of getting the wrong device', () => {
+    expect(parseBluezNodeNames('node.name = "alsa_input.pci-0000_00_1f.3.analog-stereo"')).toEqual({
+      source: '',
+      sink: '',
+    });
+  });
+});
+
+// Wireplumber wires the default source into the HFP uplink, which would send this box's
+// microphone to the caller. Observed in phase 2; see specs/phase-2-audio-loop.md.
+describe('parseLinksInto', () => {
+  const sample = `alsa_input.pci-0000_00_1f.3.analog-stereo:capture_FL
+  |-> bluez_output.D0_49_7C_A4_30_7E.1:input_FL
+alsa_input.pci-0000_00_1f.3.analog-stereo:capture_FR
+  |-> bluez_output.D0_49_7C_A4_30_7E.1:input_FR
+bluez_input.D0_49_7C_A4_30_7E.0:output_FL
+  |-> some-recorder:input_FL
+`;
+
+  it('returns only the links feeding the HFP sink', () => {
+    expect(parseLinksInto(sample, 'bluez_output.D0_49_7C_A4_30_7E.1')).toEqual([
+      ['alsa_input.pci-0000_00_1f.3.analog-stereo:capture_FL', 'bluez_output.D0_49_7C_A4_30_7E.1:input_FL'],
+      ['alsa_input.pci-0000_00_1f.3.analog-stereo:capture_FR', 'bluez_output.D0_49_7C_A4_30_7E.1:input_FR'],
+    ]);
+  });
+
+  it('is empty when nothing else is feeding the sink', () => {
+    expect(parseLinksInto(sample, 'bluez_output.AA_BB_CC_DD_EE_FF.1')).toEqual([]);
   });
 });

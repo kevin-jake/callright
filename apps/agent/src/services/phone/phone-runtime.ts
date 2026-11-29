@@ -2,8 +2,10 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { config } from '../../config';
 import { decodeTwilioMulaw, encodeTwilioMulaw } from '../audio';
 
-// One phone on USB: adb drives the call, a USB sound card on the 3.5 mm jack carries the audio.
-// See specs/phase-1-free-gates.md for the commands this relies on.
+// One phone on USB: adb drives the call, Bluetooth HFP carries the audio.
+// See specs/phase-1-free-gates.md for the adb commands and specs/phase-2-audio-loop.md for the
+// audio path, which is not ALSA: PipeWire publishes a bluez_input./bluez_output. pair that exists
+// only while a call is up, so the node names are resolved after answering, never configured.
 
 export interface PhoneAudioTransport {
   clearAudio: () => void;
@@ -29,13 +31,19 @@ export type PhoneCallState = 0 | 1 | 2; // TelephonyManager: idle, ringing, off-
 
 export interface PhoneDeps {
   adbShell: (args: string[]) => Promise<string>;
-  spawnAudio: (command: 'arecord' | 'aplay') => ChildProcess;
+  listNodes: () => Promise<string>;
+  listLinks: () => Promise<string>;
+  unlink: (from: string, to: string) => Promise<void>;
+  spawnAudio: (kind: 'record' | 'play', node: string) => ChildProcess;
 }
 
 const POLL_MS = 500;
 const SAMPLE_RATE = 8000;
 const FRAME_BYTES = (SAMPLE_RATE / 50) * 2; // 20 ms of 16-bit mono
-// shortcut: audio hops through 8 kHz mulaw so the Gemini bridge is reused unchanged; feed 16 kHz PCM straight in if recognition needs it.
+const NODE_WAIT_MS = 8000; // SCO comes up a second or two after keyevent 5
+// shortcut: audio hops through 8 kHz mulaw so the Gemini bridge is reused unchanged. Phase 2
+// measured the link doing 16 kHz with mSBC, so this now throws away half the band before Gemini;
+// switch to 16 kHz PCM straight in if Taglish recognition disappoints.
 
 /**
  * Reads `dumpsys telephony.registry`. Dual-SIM phones print one block per slot,
@@ -70,11 +78,79 @@ export function adbShell(args: string[]): Promise<string> {
   });
 }
 
-function spawnAudio(command: 'arecord' | 'aplay'): ChildProcess {
-  return spawn(command, ['-q', '-D', config.phone.alsaDevice, '-t', 'raw', '-f', 'S16_LE', '-r', String(SAMPLE_RATE), '-c', '1'], {
-    stdio: command === 'arecord' ? ['ignore', 'pipe', 'inherit'] : ['pipe', 'ignore', 'inherit'],
+/**
+ * Picks the HFP node pair out of `pw-cli ls Node`. The trailing number is a per-call index, so
+ * the names cannot be hardcoded. Only one phone is ever paired, so the first match wins.
+ */
+export function parseBluezNodeNames(output: string): { source: string; sink: string } {
+  const find = (prefix: string) =>
+    output.match(new RegExp(`${prefix}\\.[0-9A-Fa-f_]{17}\\.\\d+`))?.[0] || '';
+  return { source: find('bluez_input'), sink: find('bluez_output') };
+}
+
+/**
+ * Every link feeding `sink` in `pw-link -l` output. Wireplumber's hands-free policy wires the
+ * default source into the HFP uplink, which would transmit this box's microphone to the caller,
+ * so the runtime drops whatever it finds before it plays anything of its own.
+ */
+export function parseLinksInto(output: string, sink: string): Array<[string, string]> {
+  const links: Array<[string, string]> = [];
+  let from = '';
+  for (const line of output.split('\n')) {
+    if (/^\S/.test(line)) {
+      from = line.trim();
+      continue;
+    }
+    const to = line.match(/\|->\s*(\S+)/)?.[1];
+    if (to && from && to.startsWith(`${sink}:`)) {
+      links.push([from, to]);
+    }
+  }
+  return links;
+}
+
+// pw-cat, not arecord/aplay: the HFP nodes are PipeWire-only and never appear as ALSA devices.
+// --target must be a node NAME; an object.id is accepted and then silently ignored, which falls
+// back to the default device and looks like working-but-wrong audio (specs/phase-2-audio-loop.md).
+function spawnAudio(kind: 'record' | 'play', node: string): ChildProcess {
+  const args = [
+    kind === 'record' ? '-r' : '-p',
+    '--raw',
+    '--target', node,
+    '--rate', String(SAMPLE_RATE),
+    '--channels', '1',
+    '--format', 's16',
+    '--latency', '20ms',
+    '-',
+  ];
+  return spawn('pw-cat', args, {
+    stdio: kind === 'record' ? ['ignore', 'pipe', 'inherit'] : ['pipe', 'ignore', 'inherit'],
   });
 }
+
+function pwExec(command: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { timeout: 5000 }, (error, stdout) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
+
+const defaultDeps: PhoneDeps = {
+  adbShell,
+  listNodes: () => pwExec('pw-cli', ['ls', 'Node']),
+  listLinks: () => pwExec('pw-link', ['-l']),
+  unlink: async (from, to) => {
+    await pwExec('pw-link', ['-d', from, to]).catch(() => undefined);
+  },
+  spawnAudio,
+};
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface ActiveCall {
   id: string;
@@ -82,6 +158,8 @@ interface ActiveCall {
   pending: Buffer[];
   recorder: ChildProcess | null;
   player: ChildProcess | null;
+  source: string;
+  sink: string;
 }
 
 export class PhoneLineRuntime {
@@ -95,7 +173,7 @@ export class PhoneLineRuntime {
 
   constructor(
     private readonly handlers: PhoneRuntimeHandlers,
-    private readonly deps: PhoneDeps = { adbShell, spawnAudio },
+    private readonly deps: PhoneDeps = defaultDeps,
   ) {}
 
   getStatusSnapshot(): { activeCallCount: number; configured: boolean; connected: boolean; lastError: string | null } {
@@ -184,7 +262,7 @@ export class PhoneLineRuntime {
       return;
     }
 
-    const call: ActiveCall = { id, answered: false, pending: [], recorder: null, player: null };
+    const call: ActiveCall = { id, answered: false, pending: [], recorder: null, player: null, source: '', sink: '' };
     this.call = call;
     const transport: PhoneAudioTransport = {
       sendMulawAudio: (mulawBase64) => {
@@ -214,16 +292,55 @@ export class PhoneLineRuntime {
     }
     preflight.releaseReservation?.();
 
+    // The line is up now, so a failure past this point means hanging up rather than forwarding.
+    try {
+      const nodes = await this.waitForAudioNodes();
+      call.source = nodes.source;
+      call.sink = nodes.sink;
+      await this.claimSink(nodes.sink);
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      console.error(`[Phone] No Bluetooth audio for ${id}:`, this.lastError);
+      await this.deps.adbShell(['input', 'keyevent', '6']).catch(() => undefined);
+      await this.endCall('Bluetooth audio never came up');
+      return;
+    }
+
     call.answered = true;
     for (const pcm of call.pending.splice(0)) {
       this.play(call, pcm);
     }
     this.record(call);
-    console.log(`[Phone] Answered ${id}`);
+    console.log(`[Phone] Answered ${id} on ${call.source} / ${call.sink}`);
+  }
+
+  /** The HFP nodes appear a beat after the SCO link opens, so poll instead of assuming. */
+  private async waitForAudioNodes(): Promise<{ source: string; sink: string }> {
+    const deadline = Date.now() + NODE_WAIT_MS;
+    for (;;) {
+      const found = parseBluezNodeNames(await this.deps.listNodes().catch(() => ''));
+      const source = config.phone.audioSource || found.source;
+      const sink = config.phone.audioSink || found.sink;
+      if (source && sink) {
+        return { source, sink };
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`HFP audio nodes did not appear within ${NODE_WAIT_MS} ms`);
+      }
+      await delay(250);
+    }
+  }
+
+  private async claimSink(sink: string): Promise<void> {
+    const links = parseLinksInto(await this.deps.listLinks().catch(() => ''), sink);
+    for (const [from, to] of links) {
+      console.log(`[Phone] Dropping ${from} -> ${to} so only the agent is heard`);
+      await this.deps.unlink(from, to);
+    }
   }
 
   private record(call: ActiveCall): void {
-    const recorder = this.deps.spawnAudio('arecord');
+    const recorder = this.deps.spawnAudio('record', call.source);
     call.recorder = recorder;
     let buffered = Buffer.alloc(0);
     recorder.stdout?.on('data', (chunk: Buffer) => {
@@ -237,16 +354,16 @@ export class PhoneLineRuntime {
       }
     });
     recorder.on('error', (error) => {
-      this.lastError = `arecord failed: ${error.message}`;
+      this.lastError = `capture failed: ${error.message}`;
       console.error('[Phone]', this.lastError);
     });
   }
 
   private play(call: ActiveCall, pcm: Buffer): void {
     if (!call.player) {
-      const player = this.deps.spawnAudio('aplay');
+      const player = this.deps.spawnAudio('play', call.sink);
       player.on('error', (error) => {
-        this.lastError = `aplay failed: ${error.message}`;
+        this.lastError = `playback failed: ${error.message}`;
         console.error('[Phone]', this.lastError);
       });
       player.stdin?.on('error', () => undefined); // EPIPE after clearAudio kills it

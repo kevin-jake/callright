@@ -36,7 +36,8 @@ export class PhoneTelephonyAdapter implements TelephonyProviderAdapter {
       details: [
         { label: 'adb', value: config.phone.adbPath },
         { label: 'adb serial', value: config.phone.adbSerial || 'only device' },
-        { label: 'ALSA device', value: config.phone.alsaDevice },
+        { label: 'audio source', value: config.phone.audioSource || 'auto (bluez_input.*)' },
+        { label: 'audio sink', value: config.phone.audioSink || 'auto (bluez_output.*)' },
       ],
       notes: ['Inbound only, one call at a time.'],
     };

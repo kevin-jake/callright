@@ -406,7 +406,12 @@ export const config = {
   phone: {
     adbPath: process.env.PHONE_ADB_PATH || 'adb',
     adbSerial: process.env.PHONE_ADB_SERIAL || '',
-    alsaDevice: process.env.PHONE_ALSA_DEVICE || 'default',
+    // Call audio is Bluetooth HFP, so there is no ALSA device: PipeWire creates one source and
+    // one sink that exist only while a call is up, and their names carry a per-call index.
+    // Leave these empty to find them by their bluez_input./bluez_output. prefix at answer time.
+    // See specs/phase-2-audio-loop.md.
+    audioSource: process.env.PHONE_AUDIO_SOURCE || '',
+    audioSink: process.env.PHONE_AUDIO_SINK || '',
   },
   elevenlabs: {
     apiKey: process.env.ELEVENLABS_API_KEY || '',
