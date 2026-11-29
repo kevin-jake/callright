@@ -1,6 +1,6 @@
 # Phase 3: Phone runtime and first AI call
 
-Status (2026-11-30): code done and reworked for the real Bluetooth audio path, build passes, 87/87 tests pass. **Live call still not done**: needs a `GEMINI_API_KEY`. The phase 2 hardware question is settled — no sound card, HFP over Bluetooth.
+Status (2026-11-30): **done.** Code reworked for the real Bluetooth audio path, build passes, 87/87 tests pass, and the first live AI call was answered and held in Taglish — see [Results](#results). The phase 2 hardware question is settled: no sound card, HFP over Bluetooth. Three defects found on that call are listed in the Results and are not yet fixed.
 
 ## Rework after phase 2 (2026-11-30)
 
@@ -62,3 +62,38 @@ MAX_CALL_DURATION_MIN=5
 - Barge-in stops the agent's speech.
 - Hanging up ends the session and writes a call record.
 - `npm run test` (including `phone-runtime.test.ts`) and `npm run build` pass.
+
+## Results
+
+**Pass (2026-11-30).** First live AI call answered on the first try, unattended.
+
+Call `call-1795971921469-896`: inbound from `09760255475`, `status=completed`, `duration=145`,
+contact auto-created. Answered in Taglish and held a conversation; barge-in cut the agent's speech
+(both confirmed by the caller). Hanging up ended the session and wrote the record.
+`npm run test:agent` 87/87, `npm run build:agent` clean.
+
+The reworked audio path needed no tuning on the live call:
+```
+[Phone] Answered phone-1795971921468 on bluez_input.D0_49_7C_A4_30_7E.0 / bluez_output.D0_49_7C_A4_30_7E.1
+```
+
+**Taglish over 8 kHz CVSD was good enough.** That was the specs' biggest open risk, and it is now
+retired for this hardware. mSBC's 16 kHz stays available if quality ever disappoints, so the
+8 kHz mulaw `// shortcut:` is justified rather than merely convenient.
+
+### Three defects this call exposed
+1. **Appointment booking ran, though `specs/README.md` scopes it out for now** ("code stays, tools
+   off"). The call booked a "Pet Check-up" and wrote an `Appointment` row; `AgentToolConfig` has 13
+   enabled rows. Either the tool gets disabled or the scope line changes — not yet decided.
+2. **Transcript capture is far thinner than the pass criterion assumes.** The stored transcript
+   holds two turns for a 145 s conversation (`human: "Va beh." | agent: "Ingat!"`), `outcome` is
+   empty, and nothing is written to the agent log at all. Phase 5's dashboard reads this table, so
+   fix it before building on it.
+3. **The agent log is unusable during a call.** The Gemini SDK prints `there are non-text parts
+   inlineData in the response...` for every audio turn, ~40 lines per call, burying real output.
+   Silence it at the `services/gemini-live.ts` boundary.
+
+### Phase 4 inherits
+A dropped Bluetooth link mid-call still sends the caller to silence; the "no Bluetooth audio within
+N s -> hang up" guard from phase 2's risk note is not implemented. The runtime only hangs up when
+the nodes never appear in the first place.
