@@ -61,6 +61,8 @@ export function parseBluezNodeNames(output: string): { source: string; sink: str
  * Every link feeding `sink` in `pw-link -l` output. Wireplumber's hands-free policy wires the
  * default source into the HFP uplink, which would transmit this box's microphone to the caller,
  * so the runtime drops whatever it finds before it plays anything of its own.
+ * Under the oFono backend nothing is pre-wired, so this finds nothing; kept as a guard in case a
+ * future wireplumber or oFono starts pre-wiring again.
  */
 export function parseLinksInto(output: string, sink: string): Array<[string, string]> {
   const links: Array<[string, string]> = [];

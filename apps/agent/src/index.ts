@@ -1723,7 +1723,7 @@ server.listen(config.server.port, async () => {
   console.log(`  Mode:  ${config.gemini.apiKey ? `LIVE (${config.gemini.liveModel})` : 'SIMULATION (no GEMINI_API_KEY)'}`);
   console.log(`  Telephony status: ${telephonyStatus.message}`);
   if (telephony.getProvider() === 'phone') {
-    console.log('  Webhook: not used (adb phone runtime)');
+    console.log(`  Webhook: not used (${config.phone.callControl} phone runtime)`);
   } else if (telephony.getProvider() === 'asterisk') {
     console.log('  Webhook: not used (ARI websocket runtime)');
     console.log('  Status:  not used (ARI websocket runtime)');
