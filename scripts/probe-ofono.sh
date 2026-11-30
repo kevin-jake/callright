@@ -3,10 +3,16 @@
 # Run it with the phone paired and connected; call it again while the phone is ringing.
 set -uo pipefail
 
-# The NixOS module only installs the unit (systemd.packages), so ofonod is D-Bus activated:
-# "inactive" here is normal until the first call below starts it.
+# The NixOS module installs the unit but does not enable it, and ofono ships no D-Bus
+# activation file, so nothing starts ofonod by itself. It must be up BEFORE wireplumber,
+# which otherwise logs "Failed to start HFP/HSP backend ofono" and never retries.
 echo "== ofonod =="
-echo "  unit: $(systemctl is-active ofono) (inactive is fine; the call below activates it)"
+if [ "$(systemctl is-active ofono)" != "active" ]; then
+  echo "  not running. Start it, then restart wireplumber so it picks up the backend:"
+  echo "    sudo systemctl start ofono && systemctl --user restart wireplumber"
+  exit 1
+fi
+echo "  active"
 
 echo "== modems (want one /hfp/... with org.ofono.VoiceCallManager) =="
 busctl --system --json=short call org.ofono / org.ofono.Manager GetModems 2>&1
