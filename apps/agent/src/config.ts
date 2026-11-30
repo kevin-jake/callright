@@ -404,6 +404,9 @@ export const config = {
       process.env.ASTERISK_OUTBOUND_ENDPOINT_TEMPLATE || 'PJSIP/{to}@{endpoint}',
   },
   phone: {
+    // 'adb' (USB cable) or 'ofono' (HFP AT commands over Bluetooth; needs ofonod and
+    // PipeWire's bluez5.hfphsp-backend = "ofono"). See services/phone/call-control.ts.
+    callControl: process.env.PHONE_CALL_CONTROL === 'ofono' ? 'ofono' : 'adb',
     adbPath: process.env.PHONE_ADB_PATH || 'adb',
     adbSerial: process.env.PHONE_ADB_SERIAL || '',
     // Call audio is Bluetooth HFP, so there is no ALSA device: PipeWire creates one source and

@@ -1,5 +1,5 @@
 import { config } from '../../../config';
-import { adbShell } from '../../phone/phone-runtime';
+import { defaultCallControl } from '../../phone/call-control';
 import type {
   TelephonyCallContext,
   TelephonyCallInfo,
@@ -19,14 +19,14 @@ export class PhoneTelephonyAdapter implements TelephonyProviderAdapter {
   getStatus(): TelephonyProviderStatus {
     return {
       provider: 'phone',
-      label: 'Phone (adb)',
+      label: `Phone (${config.phone.callControl})`,
       configured: true,
       ready: true,
       health: 'ready',
       controlMode: 'adb',
       liveMediaReady: true,
       entryPoint: null,
-      message: 'Inbound calls are answered on the USB phone. Live adb status is shown at runtime via /health.',
+      message: 'Inbound calls are answered on the paired phone. Live link status is shown at runtime via /health.',
       webhookPath: '',
       statusPath: '',
       streamWebSocketPath: '',
@@ -34,6 +34,7 @@ export class PhoneTelephonyAdapter implements TelephonyProviderAdapter {
       statusCallbackUrl: '',
       mediaStreamUrl: '',
       details: [
+        { label: 'call control', value: config.phone.callControl },
         { label: 'adb', value: config.phone.adbPath },
         { label: 'adb serial', value: config.phone.adbSerial || 'only device' },
         { label: 'audio source', value: config.phone.audioSource || 'auto (bluez_input.*)' },
@@ -88,7 +89,7 @@ export class PhoneTelephonyAdapter implements TelephonyProviderAdapter {
   }
 
   async hangupCall(): Promise<void> {
-    await adbShell(['input', 'keyevent', '6']);
+    await defaultCallControl.hangup();
   }
 
   async transferCall(): Promise<void> {

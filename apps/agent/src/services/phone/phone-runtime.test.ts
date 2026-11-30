@@ -6,10 +6,10 @@ import {
   PhoneLineRuntime,
   parseBluezNodeNames,
   parseLinksInto,
-  parseTelephonyRegistry,
   type PhoneDeps,
   type PhoneRuntimeHandlers,
 } from './phone-runtime';
+import { parseOfonoCalls, parseOfonoModems, parseTelephonyRegistry } from './call-control';
 
 // Shape captured from a OnePlus Nord (Android 13); dual-SIM prints one block per slot.
 const registry = (state: number, number = '') => `
@@ -38,6 +38,49 @@ describe('parseTelephonyRegistry', () => {
   });
 });
 
+// busctl --json=short shapes, captured from oFono's HFP docs: GetModems returns a(oa{sv}),
+// GetCalls likewise, with variant values wrapped as {type, data}.
+describe('parseOfonoModems / parseOfonoCalls', () => {
+  const modems = JSON.stringify({
+    type: 'a(oa{sv})',
+    data: [[
+      ['/hfp/org/bluez/hci0/dev_D0_49_7C_A4_30_7E', {
+        Powered: { type: 'b', data: true },
+        Interfaces: { type: 'as', data: ['org.ofono.VoiceCallManager', 'org.ofono.Handsfree'] },
+      }],
+      ['/phonesim', { Interfaces: { type: 'as', data: ['org.ofono.SimManager'] } }],
+    ]],
+  });
+
+  it('keeps only modems that handle voice calls', () => {
+    expect(parseOfonoModems(modems)).toEqual(['/hfp/org/bluez/hci0/dev_D0_49_7C_A4_30_7E']);
+  });
+
+  const calls = (state: string, line = '') => JSON.stringify({
+    type: 'a(oa{sv})',
+    data: [[
+      ['/hfp/org/bluez/hci0/dev_D0_49_7C_A4_30_7E/voicecall01', {
+        State: { type: 's', data: state },
+        LineIdentification: { type: 's', data: line },
+      }],
+    ]],
+  });
+
+  it('maps incoming, active, and idle onto the TelephonyManager states', () => {
+    expect(parseOfonoCalls(calls('incoming', '09171234567'))).toEqual({
+      state: 1,
+      number: '09171234567',
+      incomingPath: '/hfp/org/bluez/hci0/dev_D0_49_7C_A4_30_7E/voicecall01',
+    });
+    expect(parseOfonoCalls(calls('active'))).toEqual({ state: 2, number: '', incomingPath: '' });
+    expect(parseOfonoCalls(JSON.stringify({ type: 'a(oa{sv})', data: [[]] }))).toEqual({
+      state: 0,
+      number: '',
+      incomingPath: '',
+    });
+  });
+});
+
 function fakeProcess() {
   const proc = new EventEmitter() as EventEmitter & { stdin: PassThrough; stdout: PassThrough; kill: () => void; killed: boolean };
   proc.stdin = new PassThrough();
@@ -54,12 +97,15 @@ function setup(options: { preflight?: () => Promise<{ orgId: string }> } = {}) {
   const log: string[] = [];
   const recorders: ReturnType<typeof fakeProcess>[] = [];
   const deps: PhoneDeps = {
-    adbShell: async (args) => {
-      if (args[0] === 'dumpsys') {
-        return state;
-      }
-      log.push(args.join(' '));
-      return '';
+    control: {
+      name: 'fake',
+      pollState: async () => parseTelephonyRegistry(state),
+      answer: async () => {
+        log.push('answer');
+      },
+      hangup: async () => {
+        log.push('hangup');
+      },
     },
     listNodes: async () => '"bluez_input.D0_49_7C_A4_30_7E.0" "bluez_output.D0_49_7C_A4_30_7E.1"',
     listLinks: async () => '',
@@ -107,7 +153,7 @@ describe('PhoneLineRuntime', () => {
       expect(log).toEqual([
         'preflight 09171234567',
         'ready',
-        'input keyevent 5',
+        'answer',
         'spawn play bluez_output.D0_49_7C_A4_30_7E.1',
         'spawn record bluez_input.D0_49_7C_A4_30_7E.0',
       ]);

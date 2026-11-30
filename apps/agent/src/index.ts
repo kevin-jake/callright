@@ -1244,11 +1244,11 @@ function getRuntimeTelephonyStatus(): TelephonyProviderStatus {
       message: !config.gemini.apiKey
         ? 'GEMINI_API_KEY is required; calls are left to forward until it is set.'
         : snapshot.connected
-          ? 'Phone is connected over adb and ready.'
-          : `Phone is not reachable over adb: ${snapshot.lastError || 'waiting for first poll'}`,
+          ? `Phone is connected over ${config.phone.callControl} and ready.`
+          : `Phone is not reachable over ${config.phone.callControl}: ${snapshot.lastError || 'waiting for first poll'}`,
       details: [
         ...baseStatus.details,
-        { label: 'adb', value: snapshot.connected ? 'connected' : 'disconnected' },
+        { label: config.phone.callControl, value: snapshot.connected ? 'connected' : 'disconnected' },
         { label: 'Active calls', value: String(snapshot.activeCallCount) },
       ],
     };
