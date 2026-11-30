@@ -5,6 +5,7 @@ import { getServiceSuggestions } from './agent-profile';
 import { getRuntimeSnapshot } from './runtime-config';
 import { searchExternalKnowledge as runExternalKnowledgeSearch } from './connectors/web-search';
 import { redactPhone, safeLogFields } from './safe-log';
+import { sendTelegramMessage } from './telegram';
 import type { ToolResult } from '../types';
 
 function normalizePhone(phone: string): string {
@@ -105,6 +106,8 @@ export class ToolService {
         body,
       },
     });
+    // Not awaited: notify() runs inside live tool calls, and Gemini is waiting on the result.
+    void sendTelegramMessage(`${title}\n\n${body}`);
   }
 
   async bookAppointment(params: {

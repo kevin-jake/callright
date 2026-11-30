@@ -43,6 +43,10 @@ vi.mock('../config', () => ({
       authToken: '',
       phoneNumber: '',
     },
+    telegram: {
+      botToken: '',
+      chatId: '',
+    },
     business: {
       name: 'Example Business',
       location: 'Example City',

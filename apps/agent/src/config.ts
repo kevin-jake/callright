@@ -352,6 +352,13 @@ export const config = {
   deepgram: {
     apiKey: process.env.DEEPGRAM_API_KEY || '',
   },
+  // Owner notifications. The phone line cannot send SMS (HFP carries calls, not messages), so
+  // the owner is reached over Telegram instead. Empty token or chat id disables the push; the
+  // Notification row in the database is written either way.
+  telegram: {
+    botToken: process.env.TELEGRAM_BOT_TOKEN || '',
+    chatId: process.env.TELEGRAM_CHAT_ID || '',
+  },
   externalSearch: {
     provider: process.env.EXTERNAL_SEARCH_PROVIDER || '',
     apiKey: process.env.EXTERNAL_SEARCH_API_KEY || '',
