@@ -1300,6 +1300,14 @@ const liveCallHandlers: PhoneRuntimeHandlers = {
 
     liveBridges.get(session.id)?.sendMulawAudio(mulawBase64);
   },
+  onLinkChanged: async ({ connected, detail }) => {
+    // No call session exists for a link event, so this uses the deployment's default org.
+    await new ToolService().notify(
+      'phone_link',
+      connected ? 'Phone line reconnected' : 'Phone line is offline',
+      detail,
+    );
+  },
   onCallEnded: async ({ providerCallId, reason }) => {
     const session = findSessionByProviderCallId(providerCallId);
     if (!session) {

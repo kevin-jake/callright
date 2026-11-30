@@ -26,6 +26,7 @@ interface CallPreflightPayload {
 
 export interface PhoneRuntimeHandlers {
   onAudioFrame: (payload: { mulawBase64: string; providerCallId: string }) => void;
+  onLinkChanged: (payload: { connected: boolean; detail: string }) => Promise<void>;
   onCallEnded: (payload: { providerCallId: string; reason: string }) => Promise<void>;
   onCallPreflight: (payload: CallPreflightPayload) => Promise<{ orgId: string; releaseReservation?: () => void }>;
   onCallReady: (payload: CallPreflightPayload & { orgId: string; transport: PhoneAudioTransport }) => Promise<void>;
@@ -37,15 +38,34 @@ export interface PhoneDeps {
   listLinks: () => Promise<string>;
   unlink: (from: string, to: string) => Promise<void>;
   spawnAudio: (kind: 'record' | 'play', node: string) => ChildProcess;
+  listPairedDevices: () => Promise<string>;
+  connectDevice: (mac: string) => Promise<void>;
 }
 
 const POLL_MS = 500;
 const SAMPLE_RATE = 8000;
 const FRAME_BYTES = (SAMPLE_RATE / 50) * 2; // 20 ms of 16-bit mono
 const NODE_WAIT_MS = 8000; // SCO comes up a second or two after answering
+// SCO is constant-bitrate, so a silent caller still delivers frames and "no bytes at all" can
+// only mean the link is gone. Counted in polls, not milliseconds, so the guard needs no clock.
+const SILENT_POLLS_MAX = 6; // ~3 s at POLL_MS
+const RECONNECT_EVERY_POLLS = 20; // ~10 s before the first retry, then doubling
+const RECONNECT_MAX_POLLS = 600; // ~5 min ceiling. Not a give-up: a phone that was switched off
+// for an hour must still bring the line back by itself, so retries slow down but never stop.
+const LINK_DOWN_ALERT_ATTEMPT = 2; // alert once a retry has already failed, not on one bad poll
 // shortcut: audio hops through 8 kHz mulaw so the Gemini bridge is reused unchanged. Phase 2
 // measured the link doing 16 kHz with mSBC, so this now throws away half the band before Gemini;
 // switch to 16 kHz PCM straight in if Taglish recognition disappoints.
+
+/**
+ * The phone's address out of `bluetoothctl devices Paired`. Android reconnects to a paired
+ * hands-free unit on its own most of the time, but not always, and nothing in BlueZ retries from
+ * this side. Only one phone is ever paired, so the first address wins -- the same assumption
+ * parseBluezNodeNames already makes.
+ */
+export function parsePairedDeviceMac(output: string): string {
+  return output.match(/\b(?:[0-9A-F]{2}:){5}[0-9A-F]{2}\b/i)?.[0] || '';
+}
 
 /**
  * Picks the HFP node pair out of `pw-cli ls Node`. The trailing number is a per-call index, so
@@ -99,9 +119,9 @@ function spawnAudio(kind: 'record' | 'play', node: string): ChildProcess {
   });
 }
 
-function pwExec(command: string, args: string[]): Promise<string> {
+function pwExec(command: string, args: string[], timeout = 5000): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout: 5000 }, (error, stdout) => {
+    execFile(command, args, { timeout }, (error, stdout) => {
       if (error) {
         reject(error);
         return;
@@ -119,6 +139,11 @@ const defaultDeps: PhoneDeps = {
     await pwExec('pw-link', ['-d', from, to]).catch(() => undefined);
   },
   spawnAudio,
+  listPairedDevices: () => pwExec('bluetoothctl', ['devices', 'Paired']),
+  // Blocks until the phone answers the connection or BlueZ gives up, hence the longer timeout.
+  connectDevice: async (mac) => {
+    await pwExec('bluetoothctl', ['connect', mac], 20000);
+  },
 };
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -131,6 +156,8 @@ interface ActiveCall {
   player: ChildProcess | null;
   source: string;
   sink: string;
+  sawAudio: boolean; // capture seen since the last poll; drives the dropout guard
+  silentPolls: number;
 }
 
 export class PhoneLineRuntime {
@@ -141,6 +168,9 @@ export class PhoneLineRuntime {
   private started = false;
   private connected = false;
   private lastError: string | null = null;
+  private reconnectCountdown = 0; // polls to wait before the next reconnect attempt
+  private reconnectAttempts = 0;
+  private linkDownAlerted = false; // one alert per outage, not one per attempt
 
   constructor(
     private readonly handlers: PhoneRuntimeHandlers,
@@ -191,9 +221,21 @@ export class PhoneLineRuntime {
     try {
       registry = await this.deps.control.pollState();
       this.connected = true;
+      this.reconnectCountdown = 0;
+      this.reconnectAttempts = 0;
+      if (this.linkDownAlerted) {
+        this.linkDownAlerted = false;
+        await this.alertLink(true, 'The phone line is back on Bluetooth and answering again.');
+      }
     } catch (error) {
       this.connected = false;
       this.lastError = `${this.deps.control.name} unavailable: ${error instanceof Error ? error.message : String(error)}`;
+      // The link went down. If it went down mid-call the state checks below are unreachable, so
+      // the dropout guard has to run from here too or a silent call would be held forever.
+      if (this.call?.answered) {
+        await this.checkAudioFlow(this.call);
+      }
+      await this.tryReconnect();
       return;
     }
 
@@ -213,7 +255,75 @@ export class PhoneLineRuntime {
     }
     if (registry.state === 0 && this.call) {
       await this.endCall('Call ended on the phone');
+      return;
     }
+    if (registry.state === 2 && this.call?.answered) {
+      await this.checkAudioFlow(this.call);
+    }
+  }
+
+  /**
+   * Re-establishes the pairing after a drop, so a 3 a.m. disconnect does not leave a dead line
+   * until someone notices. Throttled, because `bluetoothctl connect` against an absent phone
+   * blocks for seconds and a failed attempt is worth retrying slowly, not every poll.
+   */
+  private async tryReconnect(): Promise<void> {
+    if (this.call) {
+      return; // never renegotiate the link underneath a call that is still being torn down
+    }
+    if (this.reconnectCountdown > 0) {
+      this.reconnectCountdown -= 1;
+      return;
+    }
+    // Back off so a phone that is simply switched off does not log every 10 s all night.
+    this.reconnectAttempts += 1;
+    this.reconnectCountdown = Math.min(
+      RECONNECT_EVERY_POLLS * 2 ** (this.reconnectAttempts - 1),
+      RECONNECT_MAX_POLLS,
+    );
+    if (this.reconnectAttempts === LINK_DOWN_ALERT_ATTEMPT && !this.linkDownAlerted) {
+      this.linkDownAlerted = true;
+      await this.alertLink(false, `The phone line lost Bluetooth and is not answering calls. ${this.lastError ?? ''}`.trim());
+    }
+
+    const mac = parsePairedDeviceMac(await this.deps.listPairedDevices().catch(() => ''));
+    if (!mac) {
+      this.lastError = 'no paired Bluetooth phone; pair it once with bluetoothctl';
+      return;
+    }
+    console.warn(`[Phone] ${this.deps.control.name} is down; reconnecting ${mac}`);
+    await this.deps.connectDevice(mac).catch((error) => {
+      this.lastError = `reconnect to ${mac} failed: ${error instanceof Error ? error.message : String(error)}`;
+      console.warn(`[Phone] ${this.lastError}`);
+    });
+  }
+
+  /** Best effort: an unreachable owner must not stop the runtime from retrying the link. */
+  private async alertLink(connected: boolean, detail: string): Promise<void> {
+    await this.handlers.onLinkChanged({ connected, detail }).catch((error) => {
+      console.error('[Phone] onLinkChanged failed:', error);
+    });
+  }
+
+  /**
+   * When Bluetooth drops mid-call the phone moves the audio to its own earpiece: the caller hears
+   * nothing, the call stays up, and the live session keeps billing. Nothing in the call state says
+   * so, because the call really is still connected -- only the vanished capture stream does.
+   */
+  private async checkAudioFlow(call: ActiveCall): Promise<void> {
+    if (call.sawAudio) {
+      call.sawAudio = false;
+      call.silentPolls = 0;
+      return;
+    }
+    call.silentPolls += 1;
+    if (call.silentPolls < SILENT_POLLS_MAX) {
+      return;
+    }
+    this.lastError = `Bluetooth audio stopped for ${(SILENT_POLLS_MAX * POLL_MS) / 1000} s`;
+    console.error(`[Phone] ${this.lastError}; hanging up ${call.id}`);
+    await this.deps.control.hangup().catch(() => undefined);
+    await this.endCall('Bluetooth audio stopped mid-call');
   }
 
   private async startCall(phone: string): Promise<void> {
@@ -233,7 +343,17 @@ export class PhoneLineRuntime {
       return;
     }
 
-    const call: ActiveCall = { id, answered: false, pending: [], recorder: null, player: null, source: '', sink: '' };
+    const call: ActiveCall = {
+      id,
+      answered: false,
+      pending: [],
+      recorder: null,
+      player: null,
+      source: '',
+      sink: '',
+      sawAudio: false,
+      silentPolls: 0,
+    };
     this.call = call;
     const transport: PhoneAudioTransport = {
       sendMulawAudio: (mulawBase64) => {
@@ -315,6 +435,7 @@ export class PhoneLineRuntime {
     call.recorder = recorder;
     let buffered = Buffer.alloc(0);
     recorder.stdout?.on('data', (chunk: Buffer) => {
+      call.sawAudio = true;
       buffered = Buffer.concat([buffered, chunk]);
       while (buffered.length >= FRAME_BYTES) {
         const frame = buffered.subarray(0, FRAME_BYTES);

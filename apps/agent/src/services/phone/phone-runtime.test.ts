@@ -6,6 +6,7 @@ import {
   PhoneLineRuntime,
   parseBluezNodeNames,
   parseLinksInto,
+  parsePairedDeviceMac,
   type PhoneDeps,
   type PhoneRuntimeHandlers,
 } from './phone-runtime';
@@ -99,7 +100,12 @@ function setup(options: { preflight?: () => Promise<{ orgId: string }> } = {}) {
   const deps: PhoneDeps = {
     control: {
       name: 'fake',
-      pollState: async () => parseTelephonyRegistry(state),
+      pollState: async () => {
+        if (state === 'THROW') {
+          throw new Error('no oFono voice modem'); // the link is down
+        }
+        return parseTelephonyRegistry(state);
+      },
       answer: async () => {
         log.push('answer');
       },
@@ -111,6 +117,10 @@ function setup(options: { preflight?: () => Promise<{ orgId: string }> } = {}) {
     listLinks: async () => '',
     unlink: async (from, to) => {
       log.push(`unlink ${from} -> ${to}`);
+    },
+    listPairedDevices: async () => 'Device D0:49:7C:A4:30:7E OnePlus Nord2 5G',
+    connectDevice: async (mac) => {
+      log.push(`connect ${mac}`);
     },
     spawnAudio: (kind, node) => {
       log.push(`spawn ${kind} ${node}`);
@@ -128,6 +138,9 @@ function setup(options: { preflight?: () => Promise<{ orgId: string }> } = {}) {
     },
     onCallEnded: async ({ reason }) => {
       log.push(`ended: ${reason}`);
+    },
+    onLinkChanged: async ({ connected }) => {
+      log.push(`link ${connected ? 'up' : 'down'}`);
     },
     onCallPreflight: options.preflight ?? (async ({ phone }) => {
       log.push(`preflight ${phone}`);
@@ -200,6 +213,108 @@ describe('PhoneLineRuntime', () => {
     }
   });
 
+  it('hangs up when Bluetooth audio stops mid-call', async () => {
+    const originalKey = config.gemini.apiKey;
+    config.gemini.apiKey = 'test';
+    try {
+      const { runtime, log, recorders, setState } = setup();
+      setState(registry(1, '09171234567'));
+      await runtime.poll();
+      setState(registry(2));
+
+      // Capture flowing: the guard keeps resetting however long the call runs.
+      for (let i = 0; i < 20; i += 1) {
+        recorders[0].stdout.write(Buffer.alloc(320));
+        await new Promise((resolve) => setImmediate(resolve));
+        await runtime.poll();
+      }
+      expect(runtime.getStatusSnapshot().activeCallCount).toBe(1);
+
+      // Bluetooth drops: the call is still off-hook, but no bytes arrive.
+      for (let i = 0; i < 5; i += 1) {
+        await runtime.poll();
+      }
+      expect(log).not.toContain('hangup');
+      await runtime.poll(); // sixth silent poll, ~3 s
+      expect(log.at(-2)).toBe('hangup');
+      expect(log.at(-1)).toBe('ended: Bluetooth audio stopped mid-call');
+      expect(runtime.getStatusSnapshot().activeCallCount).toBe(0);
+    } finally {
+      config.gemini.apiKey = originalKey;
+    }
+  });
+
+  const pollTimes = async (runtime: { poll: () => Promise<void> }, times: number) => {
+    for (let i = 0; i < times; i += 1) {
+      await runtime.poll();
+    }
+  };
+
+  it('backs off between reconnects, alerts the owner once, and recovers', async () => {
+    const { runtime, log, setState } = setup();
+    setState('THROW');
+    await runtime.poll();
+    expect(log).toEqual(['connect D0:49:7C:A4:30:7E']); // first attempt is immediate, no alert yet
+    expect(runtime.getStatusSnapshot().connected).toBe(false);
+
+    await pollTimes(runtime, 20); // ~10 s before the second attempt
+    expect(log).toHaveLength(1);
+    await runtime.poll();
+    expect(log).toEqual(['connect D0:49:7C:A4:30:7E', 'link down', 'connect D0:49:7C:A4:30:7E']);
+
+    await pollTimes(runtime, 40); // the gap doubled, so 20 more polls are not enough
+    expect(log).toHaveLength(3);
+    await runtime.poll();
+    expect(log.at(-1)).toBe('connect D0:49:7C:A4:30:7E');
+    expect(log.filter((line) => line === 'link down')).toHaveLength(1); // one alert per outage
+
+    setState(registry(0));
+    await runtime.poll();
+    expect(runtime.getStatusSnapshot().connected).toBe(true);
+    expect(log.at(-1)).toBe('link up');
+
+    setState('THROW');
+    await runtime.poll(); // the backoff reset on success, so it retries at once
+    expect(log.at(-1)).toBe('connect D0:49:7C:A4:30:7E');
+  });
+
+  it('never gives up retrying, so a phone switched off for hours still comes back', async () => {
+    const { runtime, log, setState } = setup();
+    setState('THROW');
+    await pollTimes(runtime, 5000); // ~40 min at POLL_MS
+    const attempts = log.filter((line) => line.startsWith('connect')).length;
+    expect(attempts).toBeGreaterThan(5); // still trying
+    expect(attempts).toBeLessThan(20); // but at the ceiling, not every poll
+
+    setState(registry(0));
+    await runtime.poll();
+    expect(runtime.getStatusSnapshot().connected).toBe(true);
+  });
+
+  it('ends a call the link died under, and leaves the pairing alone until it is over', async () => {
+    const originalKey = config.gemini.apiKey;
+    config.gemini.apiKey = 'test';
+    try {
+      const { runtime, log, setState } = setup();
+      setState(registry(1, '09171234567'));
+      await runtime.poll();
+      setState('THROW'); // oFono itself vanished mid-call, so poll() never reaches the state checks
+
+      for (let i = 0; i < 5; i += 1) {
+        await runtime.poll();
+      }
+      expect(log).not.toContain('connect D0:49:7C:A4:30:7E');
+
+      // Sixth silent poll: the call is ended first, and only then is the pairing renegotiated.
+      await runtime.poll();
+      expect(log).toContain('ended: Bluetooth audio stopped mid-call');
+      expect(log.at(-1)).toBe('connect D0:49:7C:A4:30:7E');
+      expect(runtime.getStatusSnapshot().activeCallCount).toBe(0);
+    } finally {
+      config.gemini.apiKey = originalKey;
+    }
+  });
+
   it('does not answer without a Gemini key', async () => {
     const originalKey = config.gemini.apiKey;
     config.gemini.apiKey = '';
@@ -211,6 +326,16 @@ describe('PhoneLineRuntime', () => {
     } finally {
       config.gemini.apiKey = originalKey;
     }
+  });
+});
+
+describe('parsePairedDeviceMac', () => {
+  it('reads the address out of a bluetoothctl listing', () => {
+    expect(parsePairedDeviceMac('Device D0:49:7C:A4:30:7E OnePlus Nord2 5G\n')).toBe('D0:49:7C:A4:30:7E');
+  });
+
+  it('is empty when nothing is paired, so reconnect reports it instead of calling connect', () => {
+    expect(parsePairedDeviceMac('')).toBe('');
   });
 });
 

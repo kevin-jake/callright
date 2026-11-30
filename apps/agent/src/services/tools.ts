@@ -97,7 +97,8 @@ export class ToolService {
     });
   }
 
-  private async notify(type: string, title: string, body: string) {
+  /** Public: the phone runtime reports Bluetooth link changes through this too, not only tools. */
+  async notify(type: string, title: string, body: string) {
     await prisma.notification.create({
       data: {
         orgId: this.orgId,

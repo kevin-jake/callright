@@ -7,7 +7,7 @@
 > - *"The agent runs in the Incus container `personal-ubuntu`, with the PipeWire socket passed in."* It does not. **The agent runs directly on the host `agentbox`**, where the repo, Node, Bluetooth (Intel AX201, `hci0`) and PipeWire all already are; the container has no checkout and no Node. No socket is passed anywhere. Phase 6 should plan on a single host, not host-plus-container.
 >
 > Test: pair the Nord, call it, `keyevent 5`, confirm audio routes to Bluetooth, then do steps 2–4 below against the Bluetooth nodes.
-> Risk: if Bluetooth drops mid-call, the phone moves audio to its earpiece and the agent goes silent. Still **not implemented** after phase 3 — the "no Bluetooth audio within N s → hang up" guard is owed by phase 4.
+> Risk: if Bluetooth drops mid-call, the phone moves audio to its earpiece and the agent goes silent. **Implemented in phase 4** (2026-12-01): `PhoneLineRuntime.checkAudioFlow` hangs up after ~3 s with no capture bytes. SCO is constant-bitrate, so a quiet caller still sends frames and no bytes can only mean the link is gone. The dropout guard also runs from the `pollState` failure branch, because oFono vanishing mid-call never reaches the normal state checks, and `tryReconnect` then re-establishes the pairing.
 
 Buy: a USB sound card with mic-in and headphone-out, a CTIA headset splitter, and two 3.5 mm cables.
 
