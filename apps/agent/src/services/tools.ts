@@ -177,10 +177,16 @@ export class ToolService {
       .join(' | ');
 
     await this.logContactMemory(contact.id, note, 'appointment');
+    // No calendar integration yet, so the owner's alert has to carry the whole booking.
     await this.notify(
       'appointment',
       `Appointment booked for ${params.customerName}`,
-      `${params.service} on ${params.date} at ${params.time}`,
+      [
+        `${params.service} on ${params.date} at ${params.time}`,
+        `Caller: ${params.customerName} (${params.phone})`,
+        `Reason: ${params.reason}`,
+        params.staffMember ? `Staff: ${params.staffMember}` : null,
+      ].filter(Boolean).join('\n'),
     );
 
     return {
