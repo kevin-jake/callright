@@ -16,7 +16,7 @@ Why a phone and not a GSM module: ESP32 + GSM modules are 2G, and PH 2G/3G shuts
 | Telephony software | No Asterisk. One new "phone line" runtime in the agent |
 | Host | Raspberry Pi 4/5, 4 GB+ is the target. Built and tested on `agentbox` directly (not in a container) |
 | Dashboard | Kept, single user, LAN/VPN only, no Clerk, shares one SQLite file with the agent |
-| Scope | Q&A from knowledge docs and taking messages now. Appointment booking later (code stays, tools off) |
+| Scope | Q&A from knowledge docs, taking messages, and appointment booking. No calendar integration: the `Appointment` row is the record and the owner gets the whole booking on Telegram |
 | Unhandled calls | Take a message and notify the owner on Telegram. No live transfer |
 | AI disclosure | Not volunteered. Admitted if a caller sincerely asks |
 | Box can't answer | Carrier call forwarding to the owner's mobile. The agent answers only after the Gemini session is open |
@@ -31,7 +31,7 @@ Why a phone and not a GSM module: ESP32 + GSM modules are 2G, and PH 2G/3G shuts
 | 1 | [Free gates](phase-1-free-gates.md) | done |
 | 2 | [Audio loop](phase-2-audio-loop.md) | done, over Bluetooth: nothing bought |
 | 3 | [Phone runtime and first AI call](phase-3-phone-runtime.md) | done, first live AI call passed; call control moved to HFP, USB cable gone |
-| 4 | [Guards, owner notifications, forwarding](phase-4-guards-sms.md) | phase 3; Telegram notify done, guards pending |
+| 4 | [Guards, owner notifications, forwarding](phase-4-guards-sms.md) | done, all four guards verified on the live line 2026-12-01 |
 | 5 | [Dashboard](phase-5-dashboard.md) | phase 3 |
 | 6 | [Deploy on the Pi, then strip](phase-6-deploy-strip.md) | phases 4–5 |
 

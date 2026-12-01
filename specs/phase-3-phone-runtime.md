@@ -164,6 +164,19 @@ retired for this hardware. mSBC's 16 kHz stays available if quality ever disappo
 8 kHz mulaw `// shortcut:` is justified rather than merely convenient.
 
 ### Three defects this call exposed
+
+**All three fixed 2026-12-01.** 1: appointment booking stays on; there is no calendar integration,
+so the `Appointment` row is the record and `notify()` now puts the whole booking (service, date,
+time, caller, reason, staff) on Telegram -- `specs/README.md`'s scope line changed to match.
+2: `GeminiLiveBridge` was *assigning* each transcription delta instead of appending, so only the
+last fragment of every turn survived ("Va beh." for 145 s); it now appends, and the turn-over
+flush moved out of the chunk check, which was swallowing any turn whose final message carried no
+text. The caller's side never reports `finished` with this model, so its boundary is the agent's
+`turnComplete` -- the model only answers once the caller has stopped -- otherwise the whole call
+arrived as one human line at `close()`. 3: the `inlineData` spam came from reading `message.text`, the SDK getter that warns once per
+audio turn; the text now comes off `modelTurn.parts`. `src/services/gemini-live.test.ts` covers the
+delta joining.
+
 1. **Appointment booking ran, though `specs/README.md` scopes it out for now** ("code stays, tools
    off"). The call booked a "Pet Check-up" and wrote an `Appointment` row; `AgentToolConfig` has 13
    enabled rows. Either the tool gets disabled or the scope line changes — not yet decided.

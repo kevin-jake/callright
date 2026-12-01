@@ -69,6 +69,28 @@ Twilio/Plivo number for outbound text only (the sender will not be the owner's n
 caller-facing SMS and have the agent confirm verbally, which is what it does today.
 
 ## Pass
-- A blocked number is rejected.
-- With the cap set to 0, the phone keeps ringing and the call forwards.
-- A callback request reaches the owner on Telegram. ⬜ not yet run against a real bot.
+- A blocked number is rejected. ✅
+- With the cap set to 0, the phone keeps ringing and the call forwards. ✅
+- A callback request reaches the owner on Telegram. ✅ 2026-12-01, bot `@devcallrightbot`.
+
+## Results (2026-12-01, live line)
+
+- **Owner notifications:** verified end to end -- `ToolService.notify()` wrote the `Notification`
+  row and the push arrived. Carrier forwarding (`*61*` no answer, `*67*` busy, `*62*` unreachable)
+  was verified separately, including with the phone switched off.
+- **Mid-call dropout:** Bluetooth switched off during a 50 s call; `[Phone] Bluetooth audio
+  stopped for 3 s; hanging up` fired from the `pollState` failure branch and the call record was
+  written. **The handset keeps the caller connected**: with the link gone there is no HFP path for
+  `HangupAll`, so the caller hears silence from the phone's earpiece until they hang up. Inherent
+  to HFP with no USB; the guard's job is ending the billed Gemini session, and that works.
+- **Link alerts:** exactly one `Phone line is offline` and one `Phone line reconnected` per
+  outage.
+- **Call cap:** tested at `MAX_CALL_DURATION_MIN=1`; ended at 77 s (the sweep runs every 30 s, so
+  the cap overshoots by up to that) and oFono `GetCalls` returned 0, so the hangup did reach the
+  handset. Two notes: the sweep reads the static config, **not** the dashboard's runtime value, so
+  a dashboard max-duration control would do nothing; and the auto-end now records a
+  `call_auto_ended` action, which it previously did not.
+- **Host DNS, not fixed:** the first call after the agent starts was forwarded because
+  `getaddrinfo` took **25 s** through this box's Tailscale MagicDNS resolver, so the Gemini session
+  opened after the carrier's 20 s no-answer timer. Accepted: Tailscale is only on `agentbox`, not
+  on the Pi. Re-check on the Pi in phase 6; a cold-start forward is the symptom to look for.
