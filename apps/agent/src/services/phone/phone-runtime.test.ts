@@ -314,9 +314,16 @@ describe('PhoneLineRuntime', () => {
     const originalKey = config.gemini.apiKey;
     config.gemini.apiKey = 'test';
     try {
-      const { runtime, log, setState } = setup();
+      const { runtime, log, recorders, setState } = setup();
       setState(registry(1, '09171234567'));
       await runtime.poll();
+
+      // Audio has to have flowed once: before the first captured byte the guard allows a much
+      // longer startup window, because a slow SCO is not a dead link.
+      recorders[0].stdout.write(Buffer.alloc(320));
+      setState(registry(2, '09171234567'));
+      await runtime.poll();
+
       setState('THROW'); // oFono itself vanished mid-call, so poll() never reaches the state checks
 
       for (let i = 0; i < 5; i += 1) {

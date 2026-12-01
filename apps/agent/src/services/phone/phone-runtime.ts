@@ -52,6 +52,10 @@ const NODE_WAIT_MS = 8000; // SCO comes up a second or two after answering
 // SCO is constant-bitrate, so a silent caller still delivers frames and "no bytes at all" can
 // only mean the link is gone. Counted in polls, not milliseconds, so the guard needs no clock.
 const SILENT_POLLS_MAX = 6; // ~3 s at POLL_MS
+// Before the first captured byte the same count would kill a call whose SCO is merely slow to
+// start streaming, which is how a fresh call died after 3 s. Once audio has been seen, a gap
+// really is the link going away.
+const STARTUP_SILENT_POLLS_MAX = 24; // ~12 s at POLL_MS
 const RECONNECT_EVERY_POLLS = 20; // ~10 s before the first retry, then doubling
 const RECONNECT_MAX_POLLS = 600; // ~5 min ceiling. Not a give-up: a phone that was switched off
 // for an hour must still bring the line back by itself, so retries slow down but never stop.
@@ -161,6 +165,7 @@ interface ActiveCall {
   sink: string;
   sawAudio: boolean; // capture seen since the last poll; drives the dropout guard
   silentPolls: number;
+  everSawAudio: boolean;
 }
 
 export class PhoneLineRuntime {
@@ -316,14 +321,16 @@ export class PhoneLineRuntime {
   private async checkAudioFlow(call: ActiveCall): Promise<void> {
     if (call.sawAudio) {
       call.sawAudio = false;
+      call.everSawAudio = true;
       call.silentPolls = 0;
       return;
     }
     call.silentPolls += 1;
-    if (call.silentPolls < SILENT_POLLS_MAX) {
+    const limit = call.everSawAudio ? SILENT_POLLS_MAX : STARTUP_SILENT_POLLS_MAX;
+    if (call.silentPolls < limit) {
       return;
     }
-    this.lastError = `Bluetooth audio stopped for ${(SILENT_POLLS_MAX * POLL_MS) / 1000} s`;
+    this.lastError = `Bluetooth audio ${call.everSawAudio ? 'stopped' : 'never started'} for ${(limit * POLL_MS) / 1000} s`;
     console.error(`[Phone] ${this.lastError}; hanging up ${call.id}`);
     await this.deps.control.hangup().catch(() => undefined);
     await this.endCall('Bluetooth audio stopped mid-call');
@@ -369,6 +376,7 @@ export class PhoneLineRuntime {
       source: '',
       sink: '',
       sawAudio: false,
+      everSawAudio: false,
       silentPolls: 0,
     };
     this.call = call;
@@ -383,7 +391,8 @@ export class PhoneLineRuntime {
       },
       clearAudio: () => {
         call.pending = [];
-        call.player?.kill();
+        call.player?.stdin?.end();
+        call.player?.kill('SIGKILL');
         call.player = null;
       },
     };
@@ -481,14 +490,23 @@ export class PhoneLineRuntime {
     call.player.stdin?.write(pcm);
   }
 
+  private killAudio(call: ActiveCall): void {
+    call.recorder?.kill('SIGKILL');
+    call.player?.stdin?.end();
+    call.player?.kill('SIGKILL');
+    call.recorder = null;
+    call.player = null;
+  }
+
   private async endCall(reason: string): Promise<void> {
     const call = this.call;
     if (!call) {
       return;
     }
     this.call = null;
-    call.recorder?.kill();
-    call.player?.kill();
+    // SIGKILL, not SIGTERM: a pw-cat player survived a terminate here and held the HFP sink open
+    // for minutes, which kept SCO up and left the *next* call attached to a source nobody fed.
+    this.killAudio(call);
     await this.handlers.onCallEnded({ providerCallId: call.id, reason }).catch((error) => {
       console.error('[Phone] onCallEnded failed:', error);
     });
