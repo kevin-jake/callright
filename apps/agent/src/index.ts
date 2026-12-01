@@ -721,6 +721,10 @@ async function startOutboundCall(phone: string, purpose: string, orgId: string):
   }
 }
 
+// Dead air from both sides. Long enough that a caller thinking, or fetching a diary, is not cut
+// off; short enough that a forgotten handset does not bill a live session. The owner asked for 30 s.
+const SILENT_CALLER_HANGUP_MS = 30_000;
+
 async function endCall(callId: string, options?: { hangupProvider?: boolean }): Promise<void> {
   const session = activeCalls.get(callId);
   if (!session) {
@@ -1714,10 +1718,31 @@ setInterval(() => {
     session.duration = Math.floor(elapsed / 1000);
     if (elapsed > maxDuration) {
       console.log(`[Call] Auto-ending call ${id}, max duration reached`);
+      createLiveHooks(session).onAction({
+        type: 'call_auto_ended',
+        description: `Max call duration reached (${config.agent.maxCallDurationMin} min)`,
+        timestamp: new Date().toISOString(),
+      });
+      void endCall(id, { hangupProvider: true });
+      continue;
+    }
+
+    // A caller who says goodbye without hanging up, or who is simply gone, leaves the line open
+    // and the live session billing. Speech from either side resets the window, so the agent
+    // asking "do you still need anything?" and the caller answering keeps the call alive by
+    // itself, and a long agent turn is not mistaken for dead air.
+    const lastSpeech = liveBridges.get(id)?.lastSpeechAt ?? session.startedAt.getTime();
+    if (session.status === 'active' && Date.now() - lastSpeech > SILENT_CALLER_HANGUP_MS) {
+      console.log(`[Call] Auto-ending call ${id}, silent for ${SILENT_CALLER_HANGUP_MS / 1000}s`);
+      createLiveHooks(session).onAction({
+        type: 'call_auto_ended',
+        description: `No speech from either side for ${SILENT_CALLER_HANGUP_MS / 1000} s`,
+        timestamp: new Date().toISOString(),
+      });
       void endCall(id, { hangupProvider: true });
     }
   }
-}, 30000);
+}, 5000);
 
 setInterval(() => {
   void flushPendingHostedUsageEvents().catch((error) => {

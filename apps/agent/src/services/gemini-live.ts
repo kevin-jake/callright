@@ -30,6 +30,12 @@ export class GeminiLiveBridge {
   private readonly onTranscript: (line: TranscriptLine) => void;
   private readonly onAction: (action: CallActionRecord) => void;
   private liveSession: any = null;
+  /** Public: the silence watchdog in index.ts reads this. Set from the transcription deltas
+   * rather than the recorded lines, because a line is only recorded once the agent replies and a
+   * caller talking without pause would otherwise look silent. Either party's speech counts: the
+   * agent spelling a name back is 20 s in which the caller is silent by definition, and counting
+   * that as dead air hung up on a live conversation. */
+  lastSpeechAt: number | null = null;
   private humanTranscriptBuffer = '';
   private agentTranscriptBuffer = '';
   private lastAudioMimeType = `audio/pcm;rate=${config.gemini.outputSampleRate}`;
@@ -136,22 +142,36 @@ export class GeminiLiveBridge {
       this.clearCallerAudio();
     }
 
-    const inputText = serverContent?.inputTranscription?.text?.trim();
+    // Transcription arrives as deltas, so chunks are appended, not assigned: assigning kept only
+    // the last fragment of each turn ("Va beh." for a 145 s call). Appended untrimmed or word
+    // boundaries vanish -- recordTranscript() trims the finished line.
+    const inputText = serverContent?.inputTranscription?.text;
     if (inputText) {
-      this.humanTranscriptBuffer = inputText;
-      if (serverContent?.inputTranscription?.finished) {
-        this.recordTranscript('human', this.humanTranscriptBuffer);
-        this.humanTranscriptBuffer = '';
-      }
+      this.humanTranscriptBuffer += inputText;
+      this.lastSpeechAt = Date.now();
+    }
+    // Flushed outside the chunk check: the message that reports the turn over often carries no
+    // text of its own, and nesting the flush dropped whatever was still buffered.
+    // `finished` never arrives on the caller's side with this model, so the agent's turn ending is
+    // the boundary: the model only replies once the caller has stopped. Without it the whole call
+    // became one human line, flushed by close(). Flushed before the agent's turn below so the two
+    // land in the order they were spoken.
+    if (serverContent?.inputTranscription?.finished || serverContent?.turnComplete) {
+      this.recordTranscript('human', this.humanTranscriptBuffer);
+      this.humanTranscriptBuffer = '';
     }
 
-    const outputText = serverContent?.outputTranscription?.text?.trim() || message.text?.trim();
+    // message.text would do, but reading it makes the SDK log "there are non-text parts
+    // inlineData..." once per audio turn (~40 lines a call); the parts carry the same text.
+    const partsText = serverContent?.modelTurn?.parts?.map((part) => part.text ?? '').join('');
+    const outputText = serverContent?.outputTranscription?.text || partsText;
     if (outputText) {
-      this.agentTranscriptBuffer = outputText;
-      if (serverContent?.outputTranscription?.finished || serverContent?.turnComplete) {
-        this.recordTranscript('agent', this.agentTranscriptBuffer);
-        this.agentTranscriptBuffer = '';
-      }
+      this.agentTranscriptBuffer += outputText;
+      this.lastSpeechAt = Date.now();
+    }
+    if (serverContent?.outputTranscription?.finished || serverContent?.turnComplete) {
+      this.recordTranscript('agent', this.agentTranscriptBuffer);
+      this.agentTranscriptBuffer = '';
     }
 
     const inlineAudio = message.data;
