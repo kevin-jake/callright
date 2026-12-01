@@ -27,6 +27,9 @@ interface CallPreflightPayload {
 export interface PhoneRuntimeHandlers {
   onAudioFrame: (payload: { mulawBase64: string; providerCallId: string }) => void;
   onLinkChanged: (payload: { connected: boolean; detail: string }) => Promise<void>;
+  // 'reject' hangs up (a blocked number), 'ignore' leaves the phone ringing so the carrier's
+  // forwarding rule takes the call (the daily cap). The DB lives on the other side of this hook.
+  onCallScreen: (payload: { phone: string }) => Promise<'answer' | 'reject' | 'ignore'>;
   onCallEnded: (payload: { providerCallId: string; reason: string }) => Promise<void>;
   onCallPreflight: (payload: CallPreflightPayload) => Promise<{ orgId: string; releaseReservation?: () => void }>;
   onCallReady: (payload: CallPreflightPayload & { orgId: string; transport: PhoneAudioTransport }) => Promise<void>;
@@ -327,6 +330,20 @@ export class PhoneLineRuntime {
   }
 
   private async startCall(phone: string): Promise<void> {
+    // Screened before anything else, so a blocked number is still rejected on a box with no
+    // Gemini key. A screening failure must not take the line down, so it falls through to answer.
+    const screen = await this.handlers.onCallScreen({ phone }).catch((error) => {
+      console.error('[Phone] onCallScreen failed:', error);
+      return 'answer' as const;
+    });
+    if (screen !== 'answer') {
+      console.log(`[Phone] Not answering this call: ${screen}`);
+      if (screen === 'reject') {
+        await this.deps.control.hangup().catch(() => undefined);
+      }
+      return;
+    }
+
     // Any failure before answering leaves the phone ringing, so carrier forwarding takes the call.
     if (!config.gemini.apiKey) {
       this.lastError = 'GEMINI_API_KEY is missing; not answering.';

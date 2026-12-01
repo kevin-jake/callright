@@ -93,7 +93,7 @@ function fakeProcess() {
   return proc;
 }
 
-function setup(options: { preflight?: () => Promise<{ orgId: string }> } = {}) {
+function setup(options: { preflight?: () => Promise<{ orgId: string }>; screen?: 'answer' | 'reject' | 'ignore' } = {}) {
   let state = registry(0);
   const log: string[] = [];
   const recorders: ReturnType<typeof fakeProcess>[] = [];
@@ -142,6 +142,7 @@ function setup(options: { preflight?: () => Promise<{ orgId: string }> } = {}) {
     onLinkChanged: async ({ connected }) => {
       log.push(`link ${connected ? 'up' : 'down'}`);
     },
+    onCallScreen: async () => options.screen ?? 'answer',
     onCallPreflight: options.preflight ?? (async ({ phone }) => {
       log.push(`preflight ${phone}`);
       return { orgId: 'default' };
@@ -208,6 +209,24 @@ describe('PhoneLineRuntime', () => {
       setState(registry(1, '09171234567'));
       await runtime.poll();
       expect(asked).toBe(2);
+    } finally {
+      config.gemini.apiKey = originalKey;
+    }
+  });
+
+  it('rejects a screened-out number and forwards a capped one', async () => {
+    const originalKey = config.gemini.apiKey;
+    config.gemini.apiKey = 'test';
+    try {
+      const blocked = setup({ screen: 'reject' });
+      blocked.setState(registry(1, '09171234567'));
+      await blocked.runtime.poll();
+      expect(blocked.log).toEqual(['hangup']); // never reached preflight
+
+      const capped = setup({ screen: 'ignore' });
+      capped.setState(registry(1, '09171234567'));
+      await capped.runtime.poll();
+      expect(capped.log).toEqual([]); // left ringing so the carrier forwards it
     } finally {
       config.gemini.apiKey = originalKey;
     }

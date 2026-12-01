@@ -1308,6 +1308,28 @@ const liveCallHandlers: PhoneRuntimeHandlers = {
       detail,
     );
   },
+  // The phone line is one org per box, so screening uses the deployment's default org -- the
+  // same assumption onLinkChanged makes.
+  onCallScreen: async ({ phone }) => {
+    if (await new ToolService().checkBlocked(phone)) {
+      console.log(`[Phone] Rejecting blocked number ${redactPhone(phone)}`);
+      return 'reject';
+    }
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const today = await prisma.call.aggregate({
+      _sum: { duration: true },
+      where: { orgId: config.deployment.defaultOrgId, startedAt: { gte: startOfToday } },
+    });
+    const usedMinutes = (today._sum.duration ?? 0) / 60;
+    if (usedMinutes >= config.phone.dailyMinutesCap) {
+      console.log(
+        `[Phone] Daily cap reached (${usedMinutes.toFixed(1)}/${config.phone.dailyMinutesCap} min); leaving the call to forwarding`,
+      );
+      return 'ignore';
+    }
+    return 'answer';
+  },
   onCallEnded: async ({ providerCallId, reason }) => {
     const session = findSessionByProviderCallId(providerCallId);
     if (!session) {

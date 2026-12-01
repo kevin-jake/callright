@@ -423,6 +423,8 @@ export const config = {
     // See specs/phase-2-audio-loop.md.
     audioSource: process.env.PHONE_AUDIO_SOURCE || '',
     audioSink: process.env.PHONE_AUDIO_SINK || '',
+    // Answered minutes per day before the line stops answering and calls forward instead.
+    dailyMinutesCap: parseInt(process.env.PHONE_DAILY_MINUTES_CAP || '60', 10),
   },
   elevenlabs: {
     apiKey: process.env.ELEVENLABS_API_KEY || '',

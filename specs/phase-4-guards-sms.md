@@ -19,8 +19,17 @@
   outage, on the second reconnect attempt (`LINK_DOWN_ALERT_ATTEMPT`) so a single failed poll does
   not page the owner, with a matching "reconnected" message on recovery -- a drop alert with no
   all-clear is worse than none.
-- **Blocked numbers:** before answering, reuse `ToolService.checkBlocked()` (`services/tools.ts:780`). If the number is blocked, send `keyevent 6`.
-- **Daily cap:** add up `Call.duration` for calls whose `startedAt` is today. At or over `PHONE_DAILY_MINUTES_CAP` (default 60), the runtime does not answer, so the call falls through to forwarding.
+- **Blocked numbers and daily cap: done** (2026-12-01). One new handler, `onCallScreen`, runs
+  first in `startCall` and returns `'answer' | 'reject' | 'ignore'`: `'reject'` calls
+  `control.hangup()` (`HangupAll` on oFono, `keyevent 6` on adb -- the existing hangup, no new
+  backend method), `'ignore'` returns without touching the phone so it keeps ringing and carrier
+  forwarding takes the call. `index.ts` implements it with the existing
+  `ToolService.checkBlocked()` plus one `prisma.call.aggregate` of today's `Call.duration` against
+  `PHONE_DAILY_MINUTES_CAP` (default 60). Screening runs before the `GEMINI_API_KEY` check, so a
+  blocked number is rejected even on a box with no key, and a thrown handler falls through to
+  answering -- a database outage must not take the line down. Like `onLinkChanged`, it screens
+  against `config.deployment.defaultOrgId`: no call session exists yet, and the phone line is one
+  org per box.
 - **Call cap:** the existing timer in `index.ts` (~line 1653) with `MAX_CALL_DURATION_MIN=5`. No code.
 - **Owner notifications: Telegram, not SMS.** Superseded the adb SMS plan — see below. **Done:** `notify()` in `services/tools.ts` pushes to a Telegram bot after writing the `Notification` row.
 - **Forwarding:** in the A31 call settings, forward to the owner's mobile when unanswered, unreachable or busy. No code.
