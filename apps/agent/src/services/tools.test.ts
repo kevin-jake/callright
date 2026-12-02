@@ -221,4 +221,22 @@ describe('ToolService smart routing tools', () => {
       }),
     );
   });
+  it('never renames a saved contact to what a screened caller claimed', async () => {
+    prismaMock.contact.findUnique.mockResolvedValue({
+      id: 'contact-3',
+      name: 'Kristine Casala',
+      phone: '+639760255475',
+      category: 'customer',
+    });
+
+    await new ToolService().logCallScreening({
+      who: 'Cerise from BDO Bank',
+      what: 'Offering 50k loan',
+      phone: '+639760255475',
+      callerType: 'bank_or_insurance',
+    });
+
+    expect(prismaMock.contact.update).not.toHaveBeenCalled();
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
+  });
 });

@@ -14,7 +14,7 @@ import { ensureRuntimeDefaults } from './services/runtime-config';
 import { resolveInboundOrgId } from './services/inbound-routing';
 import { MediaStreamUpgradeGuard } from './services/media-stream-upgrade';
 import { redactPhone } from './services/safe-log';
-import { sendTelegramMessage } from './services/telegram';
+import { summarizeCallForOwner } from './services/call-summary';
 import {
   getDashboardTokenFromRequest,
   verifyDashboardToken,
@@ -727,25 +727,27 @@ async function startOutboundCall(phone: string, purpose: string, orgId: string):
 const SILENT_CALLER_HANGUP_MS = 30_000;
 
 /**
- * One Telegram line per call, so Telegram is a complete audit of the line and not only of the
- * calls the agent remembered to screen. log_call_screening already pushed its own Who/What block
- * and stored it as the outcome, so this only fills the gap it leaves.
+ * One owner notification per call, so Telegram is a complete audit of the line and not only of
+ * the calls the agent remembered to screen. log_call_screening already pushed its own Who/What
+ * block and stored it as the outcome, so this only fills the gap it leaves -- summarized, never
+ * the raw transcript: Call.summary is the whole conversation joined together, and pushing that
+ * sent a wall of text instead of a summary.
  */
-function notifyOwnerOfEndedCall(session: CallSession): void {
+async function notifyOwnerOfEndedCall(session: CallSession): Promise<void> {
   if (session.outcome) {
     return;
   }
 
-  const spoken = session.transcript.length > 0;
-  void sendTelegramMessage(
-    [
-      `Call ended (${session.direction}, ${session.duration}s, not screened)`,
-      '',
-      `Who: ${session.contactName || session.phone || 'Unknown caller'}`,
-      `What: ${spoken ? (session.summary || 'No summary captured').slice(0, 500) : 'No conversation captured'}`,
-      `When: ${session.startedAt.toISOString()}`,
-      `Contact Number: ${session.phone || 'Unknown'}`,
-    ].join('\n'),
+  const block = await summarizeCallForOwner({
+    transcript: session.transcript,
+    phone: session.phone,
+    contactName: session.contactName,
+  });
+
+  await new ToolService(session.orgId || config.deployment.defaultOrgId).notify(
+    'call_screening',
+    `Call ended (${session.direction}, ${session.duration}s, not screened by the agent)`,
+    block,
   );
 }
 
@@ -780,7 +782,9 @@ async function endCall(callId: string, options?: { hangupProvider?: boolean }): 
     console.error('[Call] Failed to persist session:', err);
   });
 
-  notifyOwnerOfEndedCall(session);
+  void notifyOwnerOfEndedCall(session).catch((error) => {
+    console.error('[Call] Failed to notify the owner of an unscreened call:', error);
+  });
 
   if (config.deployment.mode === 'hosted' && !session.billingAuthorizedAt) {
     console.error(`[Billing] Skipping usage record for unauthorized hosted call session ${session.id}`);

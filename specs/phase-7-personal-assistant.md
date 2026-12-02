@@ -75,8 +75,12 @@ The block is also stored on the call as `outcome`, not `summary`: `deriveSummary
 `summary` on every later transcript line and would drop it.
 
 A model can always forget a tool call, so `endCall()` sends a fallback push for any call with no
-`outcome` -- same shape, marked `not screened`, with the derived summary. One Telegram message per
-call either way.
+`outcome`. It must not reach for `Call.summary`: `deriveSummary()` joins the whole transcript, and
+pushing that sent the owner 573 characters of conversation instead of a summary. `call-summary.ts`
+asks the text model (`GEMINI_MODEL`) for the same four lines instead, falling back to the caller's
+opening line if that call fails -- never to the transcript. The fallback goes through
+`notify()` like every other alert, so it lands in the dashboard too. One message per call either
+way.
 
 ## Results (2026-12-02, live line)
 
@@ -105,6 +109,22 @@ One real inbound call, 35 s, oFono call control over Bluetooth (no USB attached)
   `Notification` row survived. Fixed by raising the ceiling to 15 s and retrying once on a network
   failure or 5xx (never on 4xx, which would just repeat a bad token). A dropped push has no other
   delivery path, which is what makes one transient worth a retry.
+- **Telegram sent the transcript, fixed:** the unscreened call's fallback push carried the whole
+  conversation (573 characters) because it used `Call.summary`. Re-run against that exact
+  transcript now yields 116 characters -- "Who: Sheena from Samsung / What: Calling with a job
+  offer for Kevin Jake" -- recovered even though the transcription had heard "It is China".
+- **Contacts were being renamed, fixed:** `log_call_screening` passed the caller's claimed name
+  into `ensureContact()`, which renames an existing contact. A telemarketer saying "this is Cerise
+  from BDO Bank" therefore relabelled the record that number belonged to, and the next call from
+  it reported the wrong caller. Screening now keeps a saved name (`keepExistingName`).
+- **The dropped call was not the agent:** both calls ended with oFono reporting the call cleared
+  at the handset (`phone_call_ended`). The agent's own hangup paths log distinct reasons
+  ("Bluetooth audio stopped mid-call", "Bluetooth audio never came up") and neither appeared, nor
+  did the silence watchdog or the duration cap.
+- **Known, not fixed:** `normalizePhone()` only strips punctuation, so `09760255475` and
+  `+639760255475` are two different contacts for the same person -- caller history and
+  `lookup_contact` miss everything filed under the other form. Pre-existing across the whole
+  ToolService; fixing it needs a merge of existing rows.
 - Still unverified: the dashboard rendering of the new `outcome` block.
 
 ## To verify on the live line

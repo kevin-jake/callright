@@ -61,6 +61,9 @@ export class ToolService {
     name?: string;
     phone: string;
     category?: string;
+    // A screened caller's claimed name must not overwrite a saved one: a telemarketer saying
+    // "this is Cerise from BDO Bank" renamed the contact that number already belonged to.
+    keepExistingName?: boolean;
   }) {
     const phone = normalizePhone(params.phone);
     const existing = await prisma.contact.findUnique({
@@ -68,7 +71,7 @@ export class ToolService {
     });
 
     if (existing) {
-      if (params.name && existing.name !== params.name) {
+      if (params.name && !params.keepExistingName && existing.name !== params.name) {
         return prisma.contact.update({
           where: { id_orgId: { id: existing.id, orgId: this.orgId } },
           data: { name: params.name },
@@ -581,6 +584,7 @@ export class ToolService {
           name: who,
           phone,
           category: isFiltered ? 'marketing' : 'customer',
+          keepExistingName: true,
         });
         await this.logContactMemory(contact.id, summary.replace(/\n/g, ' | '), 'call-screening');
       }

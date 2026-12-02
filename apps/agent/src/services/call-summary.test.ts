@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { config } from '../config';
+import { buildOwnerBlock, summarizeCallForOwner } from './call-summary';
+import type { TranscriptLine } from '../types';
+
+const TRANSCRIPT: TranscriptLine[] = [
+  { speaker: 'agent', text: 'Hello, this is the AI assistant. This call is recorded.', timestamp: '' },
+  { speaker: 'human', text: 'Hi, this is Ramon the aircon technician, can he call me back?', timestamp: '' },
+  { speaker: 'agent', text: 'Of course, what time are you free?', timestamp: '' },
+];
+
+function withApiKey<T>(key: string, run: () => T): T {
+  const original = config.gemini.apiKey;
+  config.gemini.apiKey = key;
+  try {
+    return run();
+  } finally {
+    config.gemini.apiKey = original;
+  }
+}
+
+function geminiReply(text: string): typeof fetch {
+  return (async () =>
+    new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), {
+      status: 200,
+    })) as unknown as typeof fetch;
+}
+
+describe('summarizeCallForOwner', () => {
+  it('returns only the four owner lines', async () => {
+    const spy = geminiReply(
+      'Here you go:\nWho: Ramon (aircon technician)\nWhat: Wants a callback about aircon cleaning\nWhen: Not given\nContact Number: +639170000000\nHope that helps!',
+    );
+
+    const block = await withApiKey('key', () =>
+      summarizeCallForOwner({ transcript: TRANSCRIPT, phone: '+639170000000' }, spy),
+    );
+
+    expect(block).toBe(
+      'Who: Ramon (aircon technician)\nWhat: Wants a callback about aircon cleaning\nWhen: Not given\nContact Number: +639170000000',
+    );
+  });
+
+  // The whole point of this module: never push the transcript the owner complained about.
+  it('falls back to the caller opening line, not the transcript, when the model fails', async () => {
+    const failing = (async () => new Response('nope', { status: 500 })) as unknown as typeof fetch;
+
+    const block = await withApiKey('key', () =>
+      summarizeCallForOwner({ transcript: TRANSCRIPT, phone: '+639170000000' }, failing),
+    );
+
+    expect(block).toBe(
+      'Who: +639170000000\nWhat: Hi, this is Ramon the aircon technician, can he call me back?\nWhen: Not given\nContact Number: +639170000000',
+    );
+    expect(block.split('\n')).toHaveLength(4);
+    expect(block).not.toContain('Of course, what time are you free?');
+  });
+
+  it('does not call the model when nobody spoke', async () => {
+    let called = false;
+    const spy = (async () => {
+      called = true;
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const block = await withApiKey('key', () =>
+      summarizeCallForOwner({ transcript: [], phone: '+639170000000' }, spy),
+    );
+
+    expect(called).toBe(false);
+    expect(block).toContain('What: No conversation captured');
+  });
+
+  it('builds a block with placeholders for missing fields', () => {
+    expect(buildOwnerBlock({ who: '', what: '', when: '', phone: '' })).toBe(
+      'Who: Unknown caller\nWhat: Not clear from the call\nWhen: Not given\nContact Number: Unknown',
+    );
+  });
+});
