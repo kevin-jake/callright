@@ -135,7 +135,12 @@ One real inbound call, 35 s, oFono call control over Bluetooth (no USB attached)
   so `log_call_screening` never ran. `endCall()` sent the `not screened` push instead, which is
   exactly the gap it exists for.
 - **Name spelling, verified:** the caller said "Sheena" and the transcription heard "It is China";
-  the agent spelled it back ("S H E E N A, Sheena?") and the caller corrected it.
+  the agent spelled it back ("S H E E N A, Sheena?") and the caller corrected it. It later skipped
+  the check entirely on a bank caller, though -- the rule sat under "Other rules" while the
+  turn-away path said be brief and let them go, and brevity won. Confirming the name is now part
+  of the screening flow itself, explicitly including callers being turned away, with a one-line
+  repeat-back as the default and letter-by-letter spelling when the household will call back or
+  the audio was unclear.
 - **Telegram, failed:** `sendMessage` aborted on the 5 s timeout while call audio was streaming,
   even though the host measured 0.6 s to `api.telegram.org` when idle. The push was lost; only the
   `Notification` row survived. Fixed by raising the ceiling to 15 s and retrying once on a network
