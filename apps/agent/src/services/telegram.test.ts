@@ -65,4 +65,30 @@ describe('sendTelegramMessage', () => {
     expect(await withConfig('t', 'c', () => sendTelegramMessage('hi', rejecting))).toBe(false);
     expect(await withConfig('t', 'c', () => sendTelegramMessage('hi', throwing))).toBe(false);
   });
+  // The live line lost a screening push to a single timeout; the Notification row is the only
+  // other copy, so one transient must not drop the owner's audit line.
+  it('retries a timeout once and succeeds', async () => {
+    let calls = 0;
+    const flaky = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw new Error('The operation was aborted due to timeout');
+      }
+      return new Response('{"ok":true}', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    expect(await withConfig('t', 'c', () => sendTelegramMessage('hi', flaky))).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it('does not retry a rejected token or chat id', async () => {
+    let calls = 0;
+    const unauthorized = (async () => {
+      calls += 1;
+      return new Response('Unauthorized', { status: 401 });
+    }) as unknown as typeof fetch;
+
+    expect(await withConfig('t', 'c', () => sendTelegramMessage('hi', unauthorized))).toBe(false);
+    expect(calls).toBe(1);
+  });
 });

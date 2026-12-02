@@ -76,6 +76,26 @@ A model can always forget a tool call, so `endCall()` sends a fallback push for 
 `outcome` -- same shape, marked `not screened`, with the derived summary. One Telegram message per
 call either way.
 
+## Results (2026-12-02, live line)
+
+One real inbound call, 35 s, oFono call control over Bluetooth (no USB attached):
+
+- **Disclosure:** opening line landed verbatim -- "Hello, this is Casala's Residences AI
+  assistant. Just so you know, this call is recorded. How may I help you?"
+- **Screening:** caller said "this is Cerise from BDO Bank, offering some 50,000 loan"; the agent
+  declined the offer, invited them to call another time, and called `log_call_screening` with
+  `callerType: bank_or_insurance`. The block reached the `Call.outcome` column and a
+  `Notification` row.
+- **Recording:** `call-1796180660704-26.wav`, 34 s, **both channels real audio** (caller RMS 1863,
+  agent RMS 3734), so the WAV and the caller-clock alignment hold on a real HFP call.
+- **Telegram, failed:** `sendMessage` aborted on the 5 s timeout while call audio was streaming,
+  even though the host measured 0.6 s to `api.telegram.org` when idle. The push was lost; only the
+  `Notification` row survived. Fixed by raising the ceiling to 15 s and retrying once on a network
+  failure or 5xx (never on 4xx, which would just repeat a bad token). A dropped push has no other
+  delivery path, which is what makes one transient worth a retry.
+- Still unverified: the `not screened` fallback push (no call has skipped the tool yet) and the
+  dashboard rendering of the new `outcome` block.
+
 ## To verify on the live line
 
 - [ ] Opening line names `ASSISTANT_NAME`, says AI assistant and recorded, in Taglish.
