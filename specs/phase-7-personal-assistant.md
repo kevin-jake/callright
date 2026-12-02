@@ -116,7 +116,11 @@ One real inbound call, 35 s, oFono call control over Bluetooth (no USB attached)
 - **Contacts were being renamed, fixed:** `log_call_screening` passed the caller's claimed name
   into `ensureContact()`, which renames an existing contact. A telemarketer saying "this is Cerise
   from BDO Bank" therefore relabelled the record that number belonged to, and the next call from
-  it reported the wrong caller. Screening now keeps a saved name (`keepExistingName`).
+  it reported the wrong caller. Screening now keeps a saved name (`keepExistingName`) -- but still
+  replaces a placeholder one, because `persistCallSession()` creates the contact from the caller
+  id before anyone has said who they are, and a first-time caller would otherwise stay a bare
+  number in the dashboard for good. `isPlaceholderContactName()` draws that line, and the merge
+  script picks its survivor with the same function.
 - **The dropped call was not the agent:** both calls ended with oFono reporting the call cleared
   at the handset (`phone_call_ended`). The agent's own hangup paths log distinct reasons
   ("Bluetooth audio stopped mid-call", "Bluetooth audio never came up") and neither appeared, nor

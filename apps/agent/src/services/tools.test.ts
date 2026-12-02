@@ -221,6 +221,34 @@ describe('ToolService smart routing tools', () => {
       }),
     );
   });
+  it('labels a first-time caller whose row is still just their number', async () => {
+    // persistCallSession() creates the contact from the caller id before anyone says who it is,
+    // so that placeholder must not outlive the first screening.
+    prismaMock.contact.findUnique.mockResolvedValue({
+      id: 'contact-4',
+      name: '+639288489627',
+      phone: '+639288489627',
+      category: 'customer',
+    });
+    prismaMock.contact.update.mockResolvedValue({
+      id: 'contact-4',
+      name: 'Steve Rogers from Metrobank',
+      phone: '+639288489627',
+      category: 'customer',
+    });
+
+    await new ToolService().logCallScreening({
+      who: 'Steve Rogers from Metrobank',
+      what: 'Offering a 50,000 loan',
+      phone: '+639288489627',
+      callerType: 'bank_or_insurance',
+    });
+
+    expect(prismaMock.contact.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { name: 'Steve Rogers from Metrobank' } }),
+    );
+  });
+
   it('never renames a saved contact to what a screened caller claimed', async () => {
     prismaMock.contact.findUnique.mockResolvedValue({
       id: 'contact-3',

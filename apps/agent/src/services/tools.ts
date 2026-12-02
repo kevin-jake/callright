@@ -14,6 +14,20 @@ function normalizePhone(phone: string): string {
   return canonicalizePhone(phone);
 }
 
+/**
+ * A contact name that carries no information: the row was created from the caller id before
+ * anyone said who they were. These are worth replacing; a name the owner saved is not.
+ */
+export function isPlaceholderContactName(name: string, phone: string): boolean {
+  const trimmed = name.trim();
+  return (
+    !trimmed ||
+    trimmed === 'Unknown Customer' ||
+    trimmed === 'Unknown' ||
+    canonicalizePhone(trimmed) === canonicalizePhone(phone)
+  );
+}
+
 function clampLimit(value: number | undefined, fallback: number, max = 10): number {
   if (!Number.isFinite(value)) {
     return fallback;
@@ -64,7 +78,9 @@ export class ToolService {
     phone: string;
     category?: string;
     // A screened caller's claimed name must not overwrite a saved one: a telemarketer saying
-    // "this is Cerise from BDO Bank" renamed the contact that number already belonged to.
+    // "this is Cerise from BDO Bank" renamed the contact that number already belonged to. A
+    // placeholder name is still replaced, or a first-time caller stays a bare number forever --
+    // persistCallSession() creates the row from the caller id before anyone has said who it is.
     keepExistingName?: boolean;
   }) {
     const phone = normalizePhone(params.phone);
@@ -73,7 +89,9 @@ export class ToolService {
     });
 
     if (existing) {
-      if (params.name && !params.keepExistingName && existing.name !== params.name) {
+      const mayRename =
+        !params.keepExistingName || isPlaceholderContactName(existing.name, existing.phone);
+      if (params.name && mayRename && existing.name !== params.name) {
         return prisma.contact.update({
           where: { id_orgId: { id: existing.id, orgId: this.orgId } },
           data: { name: params.name },
