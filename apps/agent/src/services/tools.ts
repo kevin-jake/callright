@@ -4,12 +4,14 @@ import { config } from '../config';
 import { getServiceSuggestions } from './agent-profile';
 import { getRuntimeSnapshot } from './runtime-config';
 import { searchExternalKnowledge as runExternalKnowledgeSearch } from './connectors/web-search';
+import { canonicalizePhone } from './phone-number';
 import { redactPhone, safeLogFields } from './safe-log';
 import { sendTelegramMessage } from './telegram';
 import type { ToolResult } from '../types';
 
+// Every write and lookup in here goes through the one canonical form; see phone-number.ts.
 function normalizePhone(phone: string): string {
-  return phone.replace(/[^\d+]/g, '');
+  return canonicalizePhone(phone);
 }
 
 function clampLimit(value: number | undefined, fallback: number, max = 10): number {

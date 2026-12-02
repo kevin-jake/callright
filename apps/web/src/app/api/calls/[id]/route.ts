@@ -4,6 +4,7 @@ import {
   json,
   optionalDate,
   optionalInt,
+  optionalPhone,
   optionalString,
   readJson,
 } from "@/lib/api";
@@ -79,7 +80,7 @@ export async function PUT(request: Request, context: RouteContext) {
       data: {
         contact: contactConnect,
         contactName: optionalString(body.contactName),
-        phone: optionalString(body.phone),
+        phone: optionalPhone(body.phone),
         direction: optionalString(body.direction),
         status: optionalString(body.status),
         duration: optionalInt(body.duration, "duration"),

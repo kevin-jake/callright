@@ -4,6 +4,7 @@ import {
   handleRouteError,
   json,
   optionalBoolean,
+  optionalPhone,
   optionalString,
   readJson,
 } from "@/lib/api";
@@ -56,7 +57,7 @@ export async function PUT(request: Request, context: RouteContext) {
       where: { id_orgId: { id, orgId } },
       data: {
         name: optionalString(body.name),
-        phone: optionalString(body.phone),
+        phone: optionalPhone(body.phone),
         email: optionalString(body.email),
         category: optionalString(body.category),
         starred: optionalBoolean(body.starred),

@@ -425,6 +425,9 @@ export const config = {
     audioSink: process.env.PHONE_AUDIO_SINK || '',
     // Answered minutes per day before the line stops answering and calls forward instead.
     dailyMinutesCap: parseInt(process.env.PHONE_DAILY_MINUTES_CAP || '60', 10),
+    // Dial code for numbers saved in national form, so 09171234567 and +639171234567 are one
+    // contact. Empty keeps every number exactly as it was given. See services/phone-number.ts.
+    countryCode: (process.env.PHONE_COUNTRY_CODE || '63').replace(/\D/g, ''),
   },
   elevenlabs: {
     apiKey: process.env.ELEVENLABS_API_KEY || '',

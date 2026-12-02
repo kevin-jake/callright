@@ -121,11 +121,41 @@ One real inbound call, 35 s, oFono call control over Bluetooth (no USB attached)
   at the handset (`phone_call_ended`). The agent's own hangup paths log distinct reasons
   ("Bluetooth audio stopped mid-call", "Bluetooth audio never came up") and neither appeared, nor
   did the silence watchdog or the duration cap.
-- **Known, not fixed:** `normalizePhone()` only strips punctuation, so `09760255475` and
-  `+639760255475` are two different contacts for the same person -- caller history and
-  `lookup_contact` miss everything filed under the other form. Pre-existing across the whole
-  ToolService; fixing it needs a merge of existing rows.
+- **Duplicate contacts, fixed:** `normalizePhone()` only stripped punctuation, so `09760255475`
+  (typed in the dashboard) and `+639760255475` (what oFono reports) were two contacts for one
+  person, splitting 13 calls into 11 and 2. See "One stored form for a number" below.
 - Still unverified: the dashboard rendering of the new `outcome` block.
+
+## One stored form for a number
+
+`services/phone-number.ts` canonicalizes to E.164 using `PHONE_COUNTRY_CODE` (default `63`):
+a leading trunk `0` or a bare country code becomes `+63...`, a `+` number is kept as the caller
+gave it, and anything shorter than 9 national digits -- extensions, `911` -- is left exactly as
+dialled. An unparseable value is returned as its digits, never empty: a number that cannot be
+normalized must still match itself.
+
+Applied at every write and lookup: `normalizePhone()` in tools.ts delegates to it (14 call sites),
+`MemoryService.findContactByPhone()` canonicalizes the provider's caller id, and the dashboard
+routes that write a phone use `ensurePhone`/`optionalPhone`/`canonicalizePhone` from
+`apps/web/src/lib/api.ts`. The web copy is deliberate duplication -- the two apps share a database
+but not a package -- and both have tests pinning the same cases.
+
+Rows written before this need one pass of
+`src/scripts/merge-duplicate-contacts.ts`, which prints its plan and changes nothing without
+`--apply`:
+
+```
+cd apps/agent
+bash ../../scripts/run-node.sh ./node_modules/tsx/dist/cli.mjs src/scripts/merge-duplicate-contacts.ts
+# then the same line with --apply
+```
+
+It folds duplicates into the oldest row that has a real name (so the record the owner recognizes
+keeps its id), moves memories, calls and appointments across *before* deleting the loser --
+`Call.contactId` is `onDelete: SetNull`, so deleting first would silently orphan the history --
+and rewrites the old number on calls, appointments and approvals. Run against the live database on
+2026-12-02: 4 contacts became 3, "Cerise from BDO Bank" folded into "Kristine Casala", and her
+call history went from 11 + 2 to 13 with both memories intact. Backup first; there is no undo.
 
 ## To verify on the live line
 

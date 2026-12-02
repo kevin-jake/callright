@@ -23,6 +23,43 @@ export function ensureString(value: unknown, fieldName: string) {
   return value.trim();
 }
 
+// Mirrors apps/agent/src/services/phone-number.ts: the two apps share a database but not a
+// package, and a dashboard-typed 09171234567 must be the same contact as the line's
+// +639171234567. Keep the rules in step.
+const PHONE_TRUNK_PREFIX = "0";
+const PHONE_MIN_NATIONAL_DIGITS = 9;
+
+export function canonicalizePhone(value: string): string {
+  const countryCode = (process.env.PHONE_COUNTRY_CODE || "63").replace(/\D/g, "");
+  const cleaned = value.replace(/[^\d+]/g, "");
+  if (!cleaned) return "";
+  if (cleaned.startsWith("+")) return `+${cleaned.slice(1).replace(/\D/g, "")}`;
+
+  const digits = cleaned.replace(/\D/g, "");
+  if (!countryCode) return digits;
+  if (digits.startsWith(PHONE_TRUNK_PREFIX) && digits.length - 1 >= PHONE_MIN_NATIONAL_DIGITS) {
+    return `+${countryCode}${digits.slice(1)}`;
+  }
+  if (
+    digits.startsWith(countryCode) &&
+    digits.length - countryCode.length >= PHONE_MIN_NATIONAL_DIGITS
+  ) {
+    return `+${digits}`;
+  }
+  return digits;
+}
+
+/** A required phone field, stored in the one canonical form. */
+export function ensurePhone(value: unknown, fieldName: string) {
+  return canonicalizePhone(ensureString(value, fieldName));
+}
+
+/** An optional phone field, stored in the one canonical form. */
+export function optionalPhone(value: unknown) {
+  const raw = optionalString(value);
+  return raw === undefined ? undefined : canonicalizePhone(raw);
+}
+
 export function optionalString(value: unknown) {
   if (typeof value !== "string") {
     return undefined;

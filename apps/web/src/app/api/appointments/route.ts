@@ -1,4 +1,4 @@
-import { ApiError, handleRouteError, json } from "@/lib/api";
+import { ApiError, canonicalizePhone, handleRouteError, json } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
 import { requireDashboardUser } from "@/lib/auth";
 
@@ -103,7 +103,7 @@ export async function POST(request: Request) {
       data: {
         orgId,
         customerName: requiredString(body, "customerName"),
-        phone: requiredString(body, "phone"),
+        phone: canonicalizePhone(requiredString(body, "phone")),
         service: optionalString(body, "service", "General Service") ?? "General Service",
         staffMember: optionalString(body, "staffMember"),
         date: requiredString(body, "date"),

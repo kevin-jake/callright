@@ -1,5 +1,6 @@
 import { prisma } from './prisma';
 import { config } from '../config';
+import { canonicalizePhone } from './phone-number';
 import type { Contact, ContactMemory } from '../types';
 import type { Memory } from '@prisma/client';
 
@@ -13,7 +14,9 @@ export class MemoryService {
     this.orgId = orgId;
   }
 
-  async findContactByPhone(phone: string): Promise<Contact | null> {
+  async findContactByPhone(rawPhone: string): Promise<Contact | null> {
+    // The provider's caller id and a hand-typed dashboard number must find the same row.
+    const phone = canonicalizePhone(rawPhone);
     try {
       const contact = await prisma.contact.findUnique({
         where: { orgId_phone: { orgId: this.orgId, phone } },

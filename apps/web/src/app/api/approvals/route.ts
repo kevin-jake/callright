@@ -3,6 +3,7 @@ import {
   ensureString,
   handleRouteError,
   json,
+  optionalPhone,
   optionalString,
   readJson,
 } from "@/lib/api";
@@ -68,7 +69,7 @@ export async function POST(request: Request) {
         status: optionalString(body.status) ?? "pending",
         contact:
           "contact" in body && body.contact === null ? null : optionalString(body.contact),
-        phone: "phone" in body && body.phone === null ? null : optionalString(body.phone),
+        phone: "phone" in body && body.phone === null ? null : optionalPhone(body.phone),
         callContext:
           "callContext" in body && body.callContext === null
             ? null

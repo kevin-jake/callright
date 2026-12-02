@@ -1,4 +1,5 @@
 import {
+  ensurePhone,
   ensureString,
   handleRouteError,
   json,
@@ -43,7 +44,7 @@ export async function POST(request: Request) {
       data: {
         orgId,
         name: ensureString(body.name, "name"),
-        phone: ensureString(body.phone, "phone"),
+        phone: ensurePhone(body.phone, "phone"),
         email: optionalString(body.email),
         category: optionalString(body.category) ?? "general",
         starred: optionalBoolean(body.starred) ?? false,
