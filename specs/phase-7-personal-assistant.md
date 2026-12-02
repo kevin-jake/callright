@@ -101,6 +101,11 @@ Contact Number: +63123456789
 The block is also stored on the call as `outcome`, not `summary`: `deriveSummary()` rewrites
 `summary` on every later transcript line and would drop it.
 
+The tool runs **before** the goodbye, never after: saying goodbye ends the call, so a log issued
+afterwards is lost. The first live call on the new prompt proved it -- the agent declined a BPI
+loan offer and said goodbye in one turn, and `log_call_screening` never ran. Same shape as
+a034ad5, and the same fix: spell out the order rather than restate the goal.
+
 A model can always forget a tool call, so `endCall()` sends a fallback push for any call with no
 `outcome`. It must not reach for `Call.summary`: `deriveSummary()` joins the whole transcript, and
 pushing that sent the owner 573 characters of conversation instead of a summary. `call-summary.ts`
