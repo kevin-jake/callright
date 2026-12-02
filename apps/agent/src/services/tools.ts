@@ -575,6 +575,7 @@ export class ToolService {
    */
   async logCallScreening(params: {
     who: string;
+    forPerson?: string;
     what: string;
     when?: string;
     phone?: string;
@@ -587,6 +588,9 @@ export class ToolService {
     const phone = params.phone ? normalizePhone(params.phone) : '';
 
     const summary = [
+      // Whose call it was comes first: two forwarded numbers share this line, so that is the
+      // first thing the owner needs from the push.
+      `For: ${params.forPerson?.trim() || 'Unclear'}`,
       `Who: ${who}`,
       `What: ${what}`,
       `When: ${params.when?.trim() || 'Not given'}`,
@@ -596,7 +600,10 @@ export class ToolService {
       .filter(Boolean)
       .join('\n');
 
-    console.log('[Tool] Call screened', safeLogFields({ who, phone, callerType: params.callerType }));
+    console.log(
+      '[Tool] Call screened',
+      safeLogFields({ who, forPerson: params.forPerson, phone, callerType: params.callerType }),
+    );
 
     try {
       if (phone) {

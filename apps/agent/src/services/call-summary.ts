@@ -16,8 +16,10 @@ export function buildOwnerBlock(fields: {
   what: string;
   when: string;
   phone: string;
+  forPerson?: string;
 }): string {
   return [
+    `For: ${fields.forPerson?.trim() || 'Unclear'}`,
     `Who: ${fields.who || 'Unknown caller'}`,
     `What: ${fields.what || 'Not clear from the call'}`,
     `When: ${fields.when || 'Not given'}`,
@@ -69,7 +71,8 @@ export async function summarizeCallForOwner(
               role: 'user',
               parts: [
                 {
-                  text: `A phone assistant took this call. Summarize it for the owner in exactly four lines, no markdown, no extra words:
+                  text: `A phone assistant took this call. Summarize it for the household in exactly five lines, no markdown, no extra words:
+For: <which of ${config.business.people.join(' or ')} the call was for, or "Unclear">
 Who: <caller name and company, or the number if unknown>
 What: <why they called, one short line>
 When: <any callback time the caller agreed to, otherwise "Not given">
@@ -98,17 +101,23 @@ ${conversation}`,
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('').trim();
-    // Only the four lines we asked for; anything else is a model that ignored the format.
-    if (!text || !/^Who:/m.test(text)) {
+    // Only the lines we asked for; anything else is a model that ignored the format.
+    if (!text || !/^(For|Who):/m.test(text)) {
       return fallback();
     }
 
-    return text
+    const lines = text
       .split('\n')
       .map((line) => line.trim())
-      .filter((line) => /^(Who|What|When|Contact Number):/.test(line))
-      .slice(0, 4)
-      .join('\n');
+      .filter((line) => /^(For|Who|What|When|Contact Number):/.test(line))
+      .slice(0, 5);
+
+    // A missing For: line is not worth throwing a good summary away for.
+    if (!lines.some((line) => line.startsWith('For:'))) {
+      lines.unshift('For: Unclear');
+    }
+
+    return lines.join('\n');
   } catch (error) {
     console.error(
       '[CallSummary] generateContent failed:',

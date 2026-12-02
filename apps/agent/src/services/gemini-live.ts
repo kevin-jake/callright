@@ -245,6 +245,7 @@ export class GeminiLiveBridge {
         case 'log_call_screening': {
           result = await this.toolService.logCallScreening({
             who: String(args.who || this.callSession.contactName || 'Unknown caller'),
+            forPerson: args.forPerson ? String(args.forPerson) : undefined,
             what: String(args.what || 'Not stated'),
             when: args.when ? String(args.when) : undefined,
             phone: String(args.phone || this.callSession.phone || ''),

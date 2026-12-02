@@ -9,7 +9,7 @@ config.
 ```
 AGENT_ROLE=personal_assistant
 ASSISTANT_NAME="Casala's Residences"
-ASSISTANT_PRIMARY_OWNER="Kevin Jake"
+ASSISTANT_PEOPLE="Kevin Jake, Sheena"
 CALL_RECORDING_ENABLED=true
 CALL_RECORDING_DIR=./recordings
 ```
@@ -18,8 +18,8 @@ CALL_RECORDING_DIR=./recordings
 `generic_business_frontdesk` keeps the old receptionist behaviour.
 
 `ASSISTANT_NAME` is the name callers hear ("Hello, this is Casala's Residences AI assistant").
-`ASSISTANT_PRIMARY_OWNER` is the person the assistant promises a callback from and never
-impersonates; it is the only personal name the agent ever says.
+`ASSISTANT_PEOPLE` is everyone this line takes messages for; they are the only personal names the
+agent says, and it never impersonates them.
 
 The prompt lives in the database (`AgentConfig.instructions`) and is editable from the dashboard,
 so `ensureRuntimeDefaults()` only replaces a stored prompt that still starts with one of the
@@ -52,14 +52,41 @@ as the call. Anything still queued when the line drops is appended rather than t
 Not done: nothing serves these files. They are on disk next to the agent; the dashboard shows the
 path as a `call_recorded` action on the call, with no player.
 
-## 3. Screening
+## 3. Who the call is for, and how many questions
+
+Two forwarded numbers ring this one line -- one per person -- and **nothing in HFP reveals which
+number the caller dialled**, so there is nothing to detect: the agent works it out from what the
+caller says, asks plainly when it is still unclear ("Sino po ang hanap ninyo, Kevin Jake and
+Sheena?"), and falls back to the first name in `ASSISTANT_PEOPLE` while logging the call as
+unclear. It refers to people by name rather than guessing a pronoun.
+
+`log_call_screening` takes `forPerson` as a required field, and the owner's push leads with it --
+whose call it was is the first thing worth knowing when a line is shared:
+
+```
+For: Sheena
+Who: Steve Rogers from Metrobank
+What: Offering a 50,000 loan
+When: Not given
+Contact Number: +639288489627
+```
+
+The fallback summarizer asks the text model for the same five lines and prepends `For: Unclear`
+if the model leaves it out, rather than discarding an otherwise good summary.
+
+Question load is capped in the prompt: one question, or two when they belong together (a callback
+time and the number for it), and never three. The live transcripts are what prompted it -- the
+agent had been asking "May I know who's calling and what this is about? Also, what's the best
+number to reach you back?" in a single turn, and callers answered one part and dropped the rest.
+
+## 4. Screening
 
 Bank, lending, card and insurance callers are told now is not a good time and that they may call
 another time -- politely, with no details confirmed and nothing agreed. Everyone else is told the
 owner will call them back; the agent asks for their availability and number, reads both back, and
 only treats it as agreed once the caller says yes.
 
-## 4. Telegram audit, one line per call
+## 5. Telegram audit, one line per call
 
 `log_call_screening` (tool key `call-screening`) pushes the owner's block through the existing
 `ToolService.notify()` path, so it also writes a `Notification` row:

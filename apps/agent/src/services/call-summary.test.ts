@@ -27,9 +27,9 @@ function geminiReply(text: string): typeof fetch {
 }
 
 describe('summarizeCallForOwner', () => {
-  it('returns only the four owner lines', async () => {
+  it('returns only the five owner lines', async () => {
     const spy = geminiReply(
-      'Here you go:\nWho: Ramon (aircon technician)\nWhat: Wants a callback about aircon cleaning\nWhen: Not given\nContact Number: +639170000000\nHope that helps!',
+      'Here you go:\nFor: Kevin Jake\nWho: Ramon (aircon technician)\nWhat: Wants a callback about aircon cleaning\nWhen: Not given\nContact Number: +639170000000\nHope that helps!',
     );
 
     const block = await withApiKey('key', () =>
@@ -37,7 +37,7 @@ describe('summarizeCallForOwner', () => {
     );
 
     expect(block).toBe(
-      'Who: Ramon (aircon technician)\nWhat: Wants a callback about aircon cleaning\nWhen: Not given\nContact Number: +639170000000',
+      'For: Kevin Jake\nWho: Ramon (aircon technician)\nWhat: Wants a callback about aircon cleaning\nWhen: Not given\nContact Number: +639170000000',
     );
   });
 
@@ -50,9 +50,9 @@ describe('summarizeCallForOwner', () => {
     );
 
     expect(block).toBe(
-      'Who: +639170000000\nWhat: Hi, this is Ramon the aircon technician, can he call me back?\nWhen: Not given\nContact Number: +639170000000',
+      'For: Unclear\nWho: +639170000000\nWhat: Hi, this is Ramon the aircon technician, can he call me back?\nWhen: Not given\nContact Number: +639170000000',
     );
-    expect(block.split('\n')).toHaveLength(4);
+    expect(block.split('\n')).toHaveLength(5);
     expect(block).not.toContain('Of course, what time are you free?');
   });
 
@@ -73,7 +73,20 @@ describe('summarizeCallForOwner', () => {
 
   it('builds a block with placeholders for missing fields', () => {
     expect(buildOwnerBlock({ who: '', what: '', when: '', phone: '' })).toBe(
-      'Who: Unknown caller\nWhat: Not clear from the call\nWhen: Not given\nContact Number: Unknown',
+      'For: Unclear\nWho: Unknown caller\nWhat: Not clear from the call\nWhen: Not given\nContact Number: Unknown',
     );
+  });
+
+  it('fills in an Unclear For line when the model omits it', async () => {
+    const spy = geminiReply(
+      'Who: Ramon\nWhat: Aircon cleaning\nWhen: Not given\nContact Number: +639170000000',
+    );
+
+    const block = await withApiKey('key', () =>
+      summarizeCallForOwner({ transcript: TRANSCRIPT, phone: '+639170000000' }, spy),
+    );
+
+    expect(block.split('\n')[0]).toBe('For: Unclear');
+    expect(block).toContain('Who: Ramon');
   });
 });

@@ -49,6 +49,7 @@ vi.mock('../config', () => ({
     },
     business: {
       name: 'Example Business',
+      people: ['Kevin Jake', 'Sheena'],
       location: 'Example City',
       receptionNumber: '+15551234567',
       urgentTransferNumber: '+15551234567',
@@ -204,6 +205,7 @@ describe('ToolService smart routing tools', () => {
 
     const result = await new ToolService().logCallScreening({
       who: 'BDO Bank agent',
+      forPerson: 'Kevin Jake',
       what: 'Bank loan offer promo',
       when: '12-02-2026 9AM',
       phone: '+63 123 456 789',
@@ -216,7 +218,7 @@ describe('ToolService smart routing tools', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           type: 'call_screening',
-          body: 'Who: BDO Bank agent\nWhat: Bank loan offer promo\nWhen: 12-02-2026 9AM\nContact Number: +63123456789',
+          body: 'For: Kevin Jake\nWho: BDO Bank agent\nWhat: Bank loan offer promo\nWhen: 12-02-2026 9AM\nContact Number: +63123456789',
         }),
       }),
     );

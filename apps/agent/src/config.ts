@@ -479,10 +479,11 @@ export const config = {
       '+15551234567',
     adminExtension: process.env.ADMIN_EXTENSION || '100',
     // Only used by the AGENT_ROLE=personal_assistant prompt, which answers a private line.
-    // assistantName is the name it gives callers; primaryOwner is the person it promises a
-    // callback from and never impersonates.
+    // assistantName is the name it gives callers. people are the ones it takes messages for,
+    // never impersonates, and asks between when a caller does not say who they want -- separate
+    // forwarded numbers land on one line, and nothing in HFP reveals which was dialled.
     assistantName: process.env.ASSISTANT_NAME || "Casala's Residences",
-    primaryOwner: process.env.ASSISTANT_PRIMARY_OWNER || 'Kevin Jake',
+    people: csv(process.env.ASSISTANT_PEOPLE || 'Kevin Jake, Sheena'),
   },
   // Every call is recorded and the agent says so out loud; the two must be switched together.
   recording: {
