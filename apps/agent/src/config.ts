@@ -475,9 +475,10 @@ export const config = {
       process.env.BUSINESS_RECEPTION_NUMBER ||
       '+15551234567',
     adminExtension: process.env.ADMIN_EXTENSION || '100',
-    // Only used by the AGENT_ROLE=personal_assistant prompt, which answers for people rather
-    // than a business. primaryOwner is the one the assistant promises a callback from.
-    owners: process.env.ASSISTANT_OWNERS || 'Kevin Jake and Sheena',
+    // Only used by the AGENT_ROLE=personal_assistant prompt, which answers a private line.
+    // assistantName is the name it gives callers; primaryOwner is the person it promises a
+    // callback from and never impersonates.
+    assistantName: process.env.ASSISTANT_NAME || "Casala's Residences",
     primaryOwner: process.env.ASSISTANT_PRIMARY_OWNER || 'Kevin Jake',
   },
   // Every call is recorded and the agent says so out loud; the two must be switched together.

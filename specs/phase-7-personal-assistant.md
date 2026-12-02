@@ -1,14 +1,14 @@
 # Phase 7 -- personal assistant mode, disclosure, recording, screening
 
-The line is pointed at the owners' own phone for a trial run, so the agent stops answering as a
-business front desk and starts answering as their assistant. Four changes, all behind existing
+The line is pointed at a private phone for a trial run, so the agent stops answering as a
+business front desk and starts answering as the household's assistant. Four changes, all behind existing
 config.
 
 ## Switching it on
 
 ```
 AGENT_ROLE=personal_assistant
-ASSISTANT_OWNERS="Kevin Jake and Sheena"
+ASSISTANT_NAME="Casala's Residences"
 ASSISTANT_PRIMARY_OWNER="Kevin Jake"
 CALL_RECORDING_ENABLED=true
 CALL_RECORDING_DIR=./recordings
@@ -16,6 +16,10 @@ CALL_RECORDING_DIR=./recordings
 
 `AGENT_ROLE` already existed and was only ever logged; it now picks the system prompt.
 `generic_business_frontdesk` keeps the old receptionist behaviour.
+
+`ASSISTANT_NAME` is the name callers hear ("Hello, this is Casala's Residences AI assistant").
+`ASSISTANT_PRIMARY_OWNER` is the person the assistant promises a callback from and never
+impersonates; it is the only personal name the agent ever says.
 
 The prompt lives in the database (`AgentConfig.instructions`) and is editable from the dashboard,
 so `ensureRuntimeDefaults()` only replaces a stored prompt that still starts with one of the
@@ -74,7 +78,7 @@ call either way.
 
 ## To verify on the live line
 
-- [ ] Opening line says AI assistant and recorded, in Taglish.
+- [ ] Opening line names `ASSISTANT_NAME`, says AI assistant and recorded, in Taglish.
 - [ ] A `.wav` lands in `CALL_RECORDING_DIR`, both voices audible, roughly in sync.
 - [ ] A loan-offer caller is asked to call another time and still produces a Telegram block with
       the company name.
