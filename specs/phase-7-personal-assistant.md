@@ -44,8 +44,10 @@ The agent says the call is recorded in its opening line -- the prompt and
 `CALL_RECORDING_ENABLED` have to be switched together, there is no code that enforces it.
 
 Alignment: the caller channel is the clock (SCO is constant bitrate, so it runs at real time even
-in silence). Gemini returns one utterance faster than real time, so chunks inside an utterance are
-appended and only a new utterance (>400 ms gap) is padded with silence up to the caller clock.
+in silence). Gemini returns a whole utterance faster than real time, so agent audio waits in a
+queue and is drained one caller frame at a time -- which is also when the caller actually hears
+it, since the transport paces playback the same way. Both channels therefore stay exactly as long
+as the call. Anything still queued when the line drops is appended rather than truncated.
 
 Not done: nothing serves these files. They are on disk next to the agent; the dashboard shows the
 path as a `call_recorded` action on the call, with no player.
@@ -87,14 +89,23 @@ One real inbound call, 35 s, oFono call control over Bluetooth (no USB attached)
   `callerType: bank_or_insurance`. The block reached the `Call.outcome` column and a
   `Notification` row.
 - **Recording:** `call-1796180660704-26.wav`, 34 s, **both channels real audio** (caller RMS 1863,
-  agent RMS 3734), so the WAV and the caller-clock alignment hold on a real HFP call.
+  agent RMS 3734), so the WAV writer and the HFP capture path hold on a real call.
+- **Recording drift, fixed:** the second call (61 s) wrote a **72 s** file. Agent audio was
+  appended as Gemini produced it, which is faster than real time, so a talkative turn pushed the
+  agent channel ahead of the caller's and the two sides drifted apart -- the old utterance-gap
+  padding only re-synced at the *start* of a turn, never inside one. Agent audio is now queued and
+  drained against the caller clock, so both channels match the call length.
+- **Fallback push, verified:** that same call ended before the agent finished collecting details,
+  so `log_call_screening` never ran. `endCall()` sent the `not screened` push instead, which is
+  exactly the gap it exists for.
+- **Name spelling, verified:** the caller said "Sheena" and the transcription heard "It is China";
+  the agent spelled it back ("S H E E N A, Sheena?") and the caller corrected it.
 - **Telegram, failed:** `sendMessage` aborted on the 5 s timeout while call audio was streaming,
   even though the host measured 0.6 s to `api.telegram.org` when idle. The push was lost; only the
   `Notification` row survived. Fixed by raising the ceiling to 15 s and retrying once on a network
   failure or 5xx (never on 4xx, which would just repeat a bad token). A dropped push has no other
   delivery path, which is what makes one transient worth a retry.
-- Still unverified: the `not screened` fallback push (no call has skipped the tool yet) and the
-  dashboard rendering of the new `outcome` block.
+- Still unverified: the dashboard rendering of the new `outcome` block.
 
 ## To verify on the live line
 
@@ -104,4 +115,5 @@ One real inbound call, 35 s, oFono call control over Bluetooth (no USB attached)
       the company name.
 - [ ] A normal caller is asked for a schedule, hears it read back, and the confirmed time appears
       in the Telegram block.
-- [ ] A call the agent does not screen still produces exactly one `not screened` push.
+- [x] A call the agent does not screen still produces exactly one `not screened` push.
+- [ ] A recording written after the drift fix is the same length as the call.

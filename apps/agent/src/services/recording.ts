@@ -8,10 +8,12 @@ import { config } from '../config';
 const SAMPLE_RATE = 8000;
 const CHANNELS = 2;
 const BYTES_PER_SAMPLE = 2;
-// Gemini streams one utterance back faster than real time, so chunks inside an utterance are
-// appended as they arrive and only a fresh utterance is realigned against the caller clock (SCO
-// is constant bitrate, so the caller channel runs at real time even when nobody speaks).
-const UTTERANCE_GAP_MS = 400;
+// The caller channel is the clock: SCO (and every provider's stream) is constant bitrate, so it
+// advances at real time even when nobody speaks. Gemini hands back a whole utterance faster than
+// real time, so agent audio waits in a queue and is drained against that clock -- which is also
+// when the caller actually hears it, since the transport paces playback the same way. A live
+// 61 s call wrote a 72 s file before this: appending agent audio as it arrived let the agent
+// channel run ahead of the caller's, and the two sides drifted apart.
 // shortcut: the call is mixed in memory and written on hangup, ~32 KB/s for one call. Switch to a
 // streaming writer if several lines ever record at once, or if calls run past this cap.
 const MAX_BYTES_PER_CHANNEL = 30 * 60 * SAMPLE_RATE * BYTES_PER_SAMPLE;
@@ -51,9 +53,9 @@ export function buildWav(left: Buffer, right: Buffer): Buffer {
 export class CallRecorder {
   private readonly caller: Buffer[] = [];
   private readonly agent: Buffer[] = [];
+  private agentQueue: Buffer[] = [];
   private callerBytes = 0;
   private agentBytes = 0;
-  private lastAgentChunkAt = 0;
 
   constructor(private readonly callId: string, private readonly dir = config.recording.dir) {}
 
@@ -67,24 +69,46 @@ export class CallRecorder {
     }
     this.caller.push(pcm);
     this.callerBytes += pcm.length;
+    this.drainAgent(pcm.length);
   }
 
-  addAgentPcm(pcm: Buffer, now = Date.now()): void {
-    if (this.agentBytes + pcm.length > MAX_BYTES_PER_CHANNEL) {
-      return;
+  addAgentPcm(pcm: Buffer): void {
+    this.agentQueue.push(pcm);
+  }
+
+  /** Moves up to `bytes` of queued agent audio onto the timeline, padding with silence if idle. */
+  private drainAgent(bytes: number): void {
+    let remaining = bytes;
+    while (remaining > 0 && this.agentQueue.length > 0) {
+      const head = this.agentQueue[0];
+      if (head.length <= remaining) {
+        this.agent.push(head);
+        this.agentBytes += head.length;
+        remaining -= head.length;
+        this.agentQueue.shift();
+        continue;
+      }
+      this.agent.push(head.subarray(0, remaining));
+      this.agentBytes += remaining;
+      this.agentQueue[0] = head.subarray(remaining);
+      remaining = 0;
     }
-    if (now - this.lastAgentChunkAt > UTTERANCE_GAP_MS && this.agentBytes < this.callerBytes) {
-      const silence = Buffer.alloc(this.callerBytes - this.agentBytes);
-      this.agent.push(silence);
-      this.agentBytes += silence.length;
+
+    if (remaining > 0) {
+      this.agent.push(Buffer.alloc(remaining));
+      this.agentBytes += remaining;
     }
-    this.lastAgentChunkAt = now;
-    this.agent.push(pcm);
-    this.agentBytes += pcm.length;
   }
 
   /** The saved path, or null when the call carried no audio (simulated calls, instant hangups). */
   finish(): string | null {
+    // Whatever the agent was still saying when the line dropped, rather than truncating it.
+    for (const chunk of this.agentQueue) {
+      this.agent.push(chunk);
+      this.agentBytes += chunk.length;
+    }
+    this.agentQueue = [];
+
     if (!this.callerBytes && !this.agentBytes) {
       return null;
     }

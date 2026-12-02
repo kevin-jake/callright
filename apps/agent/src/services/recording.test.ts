@@ -49,20 +49,34 @@ describe('buildWav', () => {
 });
 
 describe('CallRecorder', () => {
-  it('starts a new agent utterance at the caller clock and appends within it', () => {
+  it('drains agent audio against the caller clock so the channels stay the same length', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rec-'));
     const recorder = new CallRecorder('call-1', dir);
 
-    recorder.addCallerPcm(pcm(1, 1, 1, 1));
-    recorder.addAgentPcm(pcm(9), 1_000);
-    recorder.addAgentPcm(pcm(8), 1_100); // same utterance, no realignment
-    recorder.addCallerPcm(pcm(1, 1));
-    recorder.addAgentPcm(pcm(7), 9_000); // new utterance, realigned
+    recorder.addCallerPcm(pcm(1, 1));          // 2 samples of caller, agent silent
+    recorder.addAgentPcm(pcm(9, 9, 9, 9, 8));  // a whole utterance, generated faster than real time
+    recorder.addCallerPcm(pcm(1, 1));          // 2 more caller samples let 2 agent samples out
+    recorder.addCallerPcm(pcm(1, 1, 1));       // 3 more
 
     expect(recorder.finish()).toBe(join(dir, 'call-1.wav'));
     expect(readChannels(join(dir, 'call-1.wav'))).toEqual({
-      left: [1, 1, 1, 1, 1, 1, 0],
-      right: [0, 0, 0, 0, 9, 8, 7],
+      left: [1, 1, 1, 1, 1, 1, 1],
+      right: [0, 0, 9, 9, 9, 9, 8],
+    });
+  });
+
+  it('keeps what the agent was still saying when the line dropped', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rec-'));
+    const recorder = new CallRecorder('call-2', dir);
+
+    recorder.addCallerPcm(pcm(1));
+    recorder.addAgentPcm(pcm(7, 7, 7));
+
+    recorder.finish();
+    // The first caller sample was answered by silence; the queued utterance follows it.
+    expect(readChannels(join(dir, 'call-2.wav'))).toEqual({
+      left: [1, 0, 0, 0],
+      right: [0, 7, 7, 7],
     });
   });
 
