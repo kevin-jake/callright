@@ -2,6 +2,7 @@ import type { FunctionDeclaration } from '@google/genai';
 import { config } from '../config';
 import { prisma } from './prisma';
 import {
+  AGENT_PROMPT_DEFAULT_PREFIXES,
   DEFAULT_AGENT_TOOL_CATALOG,
   DEFAULT_AGENT_KNOWLEDGE_DOCS,
   getAgentFunctionDeclarations,
@@ -81,9 +82,11 @@ export async function ensureRuntimeDefaults(): Promise<void> {
       },
     });
   } else {
+    // A stored prompt that still looks like one of our generated defaults is replaced, so a new
+    // default (or a changed AGENT_ROLE) actually reaches the line. Hand-edited prompts are kept.
     const shouldUpgradeInstructions =
       !existingConfig.instructions ||
-      existingConfig.instructions.startsWith('You are a personal calling assistant.');
+      AGENT_PROMPT_DEFAULT_PREFIXES.some((prefix) => existingConfig.instructions!.startsWith(prefix));
 
     await prisma.agentConfig.update({
       where: { id: orgId },

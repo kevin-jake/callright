@@ -1,0 +1,83 @@
+# Phase 7 -- personal assistant mode, disclosure, recording, screening
+
+The line is pointed at the owners' own phone for a trial run, so the agent stops answering as a
+business front desk and starts answering as their assistant. Four changes, all behind existing
+config.
+
+## Switching it on
+
+```
+AGENT_ROLE=personal_assistant
+ASSISTANT_OWNERS="Kevin Jake and Sheena"
+ASSISTANT_PRIMARY_OWNER="Kevin Jake"
+CALL_RECORDING_ENABLED=true
+CALL_RECORDING_DIR=./recordings
+```
+
+`AGENT_ROLE` already existed and was only ever logged; it now picks the system prompt.
+`generic_business_frontdesk` keeps the old receptionist behaviour.
+
+The prompt lives in the database (`AgentConfig.instructions`) and is editable from the dashboard,
+so `ensureRuntimeDefaults()` only replaces a stored prompt that still starts with one of the
+generated defaults (`AGENT_PROMPT_DEFAULT_PREFIXES`). A prompt edited by hand in the dashboard
+survives, and flipping `AGENT_ROLE` on an unedited prompt takes effect on restart.
+
+## 1. AI disclosure
+
+Both prompts now open with "this is an AI assistant", confirm it whenever a caller asks, and the
+old "never mention AI" style rule is gone. The connect-time instruction in
+`startGeminiConversation()` says the same, inbound and outbound, because the model follows the
+turn instruction more reliably than the system prompt for its very first line.
+
+## 2. Recording
+
+`services/recording.ts`: one stereo 8 kHz WAV per call id, caller left, agent right, written to
+`CALL_RECORDING_DIR` on hangup. Hooked into `GeminiLiveBridge`, which is the one place both
+directions pass through as PCM, so Twilio, Plivo, Asterisk and the Bluetooth phone line are all
+covered by the same code.
+
+The agent says the call is recorded in its opening line -- the prompt and
+`CALL_RECORDING_ENABLED` have to be switched together, there is no code that enforces it.
+
+Alignment: the caller channel is the clock (SCO is constant bitrate, so it runs at real time even
+in silence). Gemini returns one utterance faster than real time, so chunks inside an utterance are
+appended and only a new utterance (>400 ms gap) is padded with silence up to the caller clock.
+
+Not done: nothing serves these files. They are on disk next to the agent; the dashboard shows the
+path as a `call_recorded` action on the call, with no player.
+
+## 3. Screening
+
+Bank, lending, card and insurance callers are told now is not a good time and that they may call
+another time -- politely, with no details confirmed and nothing agreed. Everyone else is told the
+owner will call them back; the agent asks for their availability and number, reads both back, and
+only treats it as agreed once the caller says yes.
+
+## 4. Telegram audit, one line per call
+
+`log_call_screening` (tool key `call-screening`) pushes the owner's block through the existing
+`ToolService.notify()` path, so it also writes a `Notification` row:
+
+```
+Who: BDO Bank agent
+What: Bank loan offer promo
+When: 12-02-2026 9AM
+Contact Number: +63123456789
+```
+
+The block is also stored on the call as `outcome`, not `summary`: `deriveSummary()` rewrites
+`summary` on every later transcript line and would drop it.
+
+A model can always forget a tool call, so `endCall()` sends a fallback push for any call with no
+`outcome` -- same shape, marked `not screened`, with the derived summary. One Telegram message per
+call either way.
+
+## To verify on the live line
+
+- [ ] Opening line says AI assistant and recorded, in Taglish.
+- [ ] A `.wav` lands in `CALL_RECORDING_DIR`, both voices audible, roughly in sync.
+- [ ] A loan-offer caller is asked to call another time and still produces a Telegram block with
+      the company name.
+- [ ] A normal caller is asked for a schedule, hears it read back, and the confirmed time appears
+      in the Telegram block.
+- [ ] A call the agent does not screen still produces exactly one `not screened` push.

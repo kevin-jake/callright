@@ -11,6 +11,7 @@ import type { CallActionRecord, CallSession, TranscriptLine } from '../types';
 import { ToolService } from './tools';
 import { decodeTwilioMulaw, encodeTwilioMulaw, parseSampleRate, resamplePcm16 } from './audio';
 import { buildAgentSystemPrompt, getEnabledFunctionDeclarations, getRuntimeSnapshot } from './runtime-config';
+import { CallRecorder } from './recording';
 
 interface GeminiLiveBridgeOptions {
   session: CallSession;
@@ -39,6 +40,7 @@ export class GeminiLiveBridge {
   private humanTranscriptBuffer = '';
   private agentTranscriptBuffer = '';
   private lastAudioMimeType = `audio/pcm;rate=${config.gemini.outputSampleRate}`;
+  private readonly recorder: CallRecorder | null;
 
   constructor(options: GeminiLiveBridgeOptions) {
     this.ai = new GoogleGenAI({ apiKey: config.gemini.apiKey });
@@ -48,6 +50,7 @@ export class GeminiLiveBridge {
     this.clearCallerAudio = options.clearCallerAudio;
     this.onTranscript = options.onTranscript;
     this.onAction = options.onAction;
+    this.recorder = CallRecorder.start(options.session.id);
   }
 
   async connect(): Promise<void> {
@@ -99,6 +102,7 @@ export class GeminiLiveBridge {
     }
 
     const pcm8k = decodeTwilioMulaw(base64Payload);
+    this.recorder?.addCallerPcm(pcm8k);
     const pcm16k = resamplePcm16(pcm8k, 8000, config.gemini.inputSampleRate);
     const audioBlob: Blob = {
       data: pcm16k.toString('base64'),
@@ -129,6 +133,10 @@ export class GeminiLiveBridge {
     if (this.agentTranscriptBuffer.trim()) {
       this.recordTranscript('agent', this.agentTranscriptBuffer);
       this.agentTranscriptBuffer = '';
+    }
+    const recordingPath = this.recorder?.finish();
+    if (recordingPath) {
+      this.recordAction('call_recorded', `Recording saved to ${recordingPath}`);
     }
     this.liveSession?.close();
     this.liveSession = null;
@@ -181,6 +189,7 @@ export class GeminiLiveBridge {
       const pcm = Buffer.from(inlineAudio, 'base64');
       const geminiRate = parseSampleRate(this.lastAudioMimeType, config.gemini.outputSampleRate);
       const pcm8k = resamplePcm16(pcm, geminiRate, 8000);
+      this.recorder?.addAgentPcm(pcm8k);
       this.sendAudioToCaller(encodeTwilioMulaw(pcm8k));
     }
 
@@ -233,6 +242,23 @@ export class GeminiLiveBridge {
             note: args.note ? String(args.note) : undefined,
           });
           break;
+        case 'log_call_screening': {
+          result = await this.toolService.logCallScreening({
+            who: String(args.who || this.callSession.contactName || 'Unknown caller'),
+            what: String(args.what || 'Not stated'),
+            when: args.when ? String(args.when) : undefined,
+            phone: String(args.phone || this.callSession.phone || ''),
+            callerType: args.callerType ? String(args.callerType) : undefined,
+            note: args.note ? String(args.note) : undefined,
+          });
+          // Stored as the outcome, not the summary: deriveSummary() rewrites summary on every
+          // later transcript line and would drop it.
+          const screeningSummary = (result.data as { summary?: string } | undefined)?.summary;
+          if (screeningSummary) {
+            this.callSession.outcome = screeningSummary;
+          }
+          break;
+        }
         case 'book_appointment':
           result = await this.toolService.bookAppointment({
             customerName: String(args.customerName || this.callSession.contactName || 'Unknown Customer'),

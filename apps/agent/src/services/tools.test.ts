@@ -193,4 +193,32 @@ describe('ToolService smart routing tools', () => {
     );
     expect(result.data).toMatchObject({ contactId: 'contact-1' });
   });
+  it('pushes the owner audit block when a bank caller is screened', async () => {
+    prismaMock.contact.findUnique.mockResolvedValue(null);
+    prismaMock.contact.create.mockResolvedValue({
+      id: 'contact-2',
+      name: 'BDO Bank agent',
+      phone: '+63123456789',
+      category: 'marketing',
+    });
+
+    const result = await new ToolService().logCallScreening({
+      who: 'BDO Bank agent',
+      what: 'Bank loan offer promo',
+      when: '12-02-2026 9AM',
+      phone: '+63 123 456 789',
+      callerType: 'bank_or_insurance',
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({ callerType: 'bank_or_insurance' });
+    expect(prismaMock.notification.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          type: 'call_screening',
+          body: 'Who: BDO Bank agent\nWhat: Bank loan offer promo\nWhen: 12-02-2026 9AM\nContact Number: +63123456789',
+        }),
+      }),
+    );
+  });
 });

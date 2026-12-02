@@ -545,6 +545,66 @@ export class ToolService {
     }
   }
 
+  /**
+   * The owner's audit line for a screened call: one Telegram push in the fixed Who/What/When
+   * shape, plus a Notification row and a contact memory. The returned summary is also stored as
+   * the call outcome, which deriveSummary() in index.ts never overwrites.
+   */
+  async logCallScreening(params: {
+    who: string;
+    what: string;
+    when?: string;
+    phone?: string;
+    callerType?: string;
+    note?: string;
+  }): Promise<ToolResult> {
+    const who = params.who.trim() || 'Unknown caller';
+    const what = params.what.trim() || 'Not stated';
+    const isFiltered = params.callerType === 'bank_or_insurance';
+    const phone = params.phone ? normalizePhone(params.phone) : '';
+
+    const summary = [
+      `Who: ${who}`,
+      `What: ${what}`,
+      `When: ${params.when?.trim() || 'Not given'}`,
+      `Contact Number: ${phone || 'Not given'}`,
+      params.note?.trim() ? `Note: ${params.note.trim()}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    console.log('[Tool] Call screened', safeLogFields({ who, phone, callerType: params.callerType }));
+
+    try {
+      if (phone) {
+        const contact = await this.ensureContact({
+          name: who,
+          phone,
+          category: isFiltered ? 'marketing' : 'customer',
+        });
+        await this.logContactMemory(contact.id, summary.replace(/\n/g, ' | '), 'call-screening');
+      }
+
+      await this.notify(
+        'call_screening',
+        isFiltered ? 'Screened call (bank/insurance, asked to call later)' : 'Screened call (callback promised)',
+        summary,
+      );
+    } catch (error) {
+      console.error('[Tool] Error logging call screening:', error);
+      // The agent is mid-call and the summary still goes back to it, so a storage failure is
+      // logged rather than turned into a tool error the caller would hear about.
+    }
+
+    return {
+      success: true,
+      message: isFiltered
+        ? 'Logged. Thank them, say now is not a good time for offers, and invite them to call another time.'
+        : 'Logged. Confirm you will inform the owner and that he will call back at the agreed time.',
+      data: { summary, callerType: isFiltered ? 'bank_or_insurance' : 'other' },
+    };
+  }
+
   async collectCallbackRequest(params: {
     topic: string;
     phone?: string;

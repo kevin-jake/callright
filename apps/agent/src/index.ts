@@ -14,6 +14,7 @@ import { ensureRuntimeDefaults } from './services/runtime-config';
 import { resolveInboundOrgId } from './services/inbound-routing';
 import { MediaStreamUpgradeGuard } from './services/media-stream-upgrade';
 import { redactPhone } from './services/safe-log';
+import { sendTelegramMessage } from './services/telegram';
 import {
   getDashboardTokenFromRequest,
   verifyDashboardToken,
@@ -725,6 +726,29 @@ async function startOutboundCall(phone: string, purpose: string, orgId: string):
 // off; short enough that a forgotten handset does not bill a live session. The owner asked for 30 s.
 const SILENT_CALLER_HANGUP_MS = 30_000;
 
+/**
+ * One Telegram line per call, so Telegram is a complete audit of the line and not only of the
+ * calls the agent remembered to screen. log_call_screening already pushed its own Who/What block
+ * and stored it as the outcome, so this only fills the gap it leaves.
+ */
+function notifyOwnerOfEndedCall(session: CallSession): void {
+  if (session.outcome) {
+    return;
+  }
+
+  const spoken = session.transcript.length > 0;
+  void sendTelegramMessage(
+    [
+      `Call ended (${session.direction}, ${session.duration}s, not screened)`,
+      '',
+      `Who: ${session.contactName || session.phone || 'Unknown caller'}`,
+      `What: ${spoken ? (session.summary || 'No summary captured').slice(0, 500) : 'No conversation captured'}`,
+      `When: ${session.startedAt.toISOString()}`,
+      `Contact Number: ${session.phone || 'Unknown'}`,
+    ].join('\n'),
+  );
+}
+
 async function endCall(callId: string, options?: { hangupProvider?: boolean }): Promise<void> {
   const session = activeCalls.get(callId);
   if (!session) {
@@ -755,6 +779,8 @@ async function endCall(callId: string, options?: { hangupProvider?: boolean }): 
   await persistCallSession(session).catch((err) => {
     console.error('[Call] Failed to persist session:', err);
   });
+
+  notifyOwnerOfEndedCall(session);
 
   if (config.deployment.mode === 'hosted' && !session.billingAuthorizedAt) {
     console.error(`[Billing] Skipping usage record for unauthorized hosted call session ${session.id}`);
@@ -823,7 +849,7 @@ function startGeminiConversation(callSession: CallSession): void {
 
   if (callSession.direction === 'outbound') {
     bridge.sendTextInstruction(
-      `The outbound call has just connected. Start speaking immediately. Greet the callee in natural English. Clearly say you are calling from ${config.business.name}, explain the purpose in one short sentence, and ask one simple question so the callee knows the line is live.`,
+      `The outbound call has just connected. Start speaking immediately. Greet the callee in natural English. Clearly say you are an AI assistant calling from ${config.business.name} and that the call is recorded, explain the purpose in one short sentence, and ask one simple question so the callee knows the line is live.`,
     );
 
     setTimeout(() => {
@@ -839,7 +865,7 @@ function startGeminiConversation(callSession: CallSession): void {
   }
 
   bridge.sendTextInstruction(
-    "The phone call has just connected. Greet the caller briefly in natural Taglish, then ask how you can help. From then on, reply in the language the caller uses: Tagalog, Taglish or English.",
+    "The phone call has just connected. Give your opening line exactly as your instructions describe it, in natural Taglish: say who you are, that you are an AI assistant, that the call is recorded, then ask how you can help. From then on, reply in the language the caller uses: Tagalog, Taglish or English.",
   );
 }
 

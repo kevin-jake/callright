@@ -21,6 +21,11 @@ const defaultTools = [
     description: "Reschedule or cancel existing appointments.",
   },
   {
+    key: "call-screening",
+    name: "Call Screening Log",
+    description: "Log who called, what about, and the agreed callback, and push it to the owner.",
+  },
+  {
     key: "follow-up-workflows",
     name: "Follow-up Workflows",
     description: "Schedule callbacks and follow-up tasks.",

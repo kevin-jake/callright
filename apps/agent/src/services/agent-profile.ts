@@ -24,6 +24,12 @@ export const DEFAULT_AGENT_TOOL_CATALOG: AgentToolDefinition[] = [
     functionNames: ['reschedule_appointment', 'cancel_appointment'],
   },
   {
+    key: 'call-screening',
+    name: 'Call Screening Log',
+    description: 'Log who called, what about, and the agreed callback, and push it to the owner.',
+    functionNames: ['log_call_screening'],
+  },
+  {
     key: 'follow-up-workflows',
     name: 'Follow-up Workflows',
     description: 'Schedule callbacks and follow-up tasks.',
@@ -136,7 +142,61 @@ If a caller asks about a service outside these confirmed items, do not guess. Of
   },
 ];
 
+/** Known generated defaults, so runtime-config can tell an untouched prompt from an edited one. */
+export const AGENT_PROMPT_DEFAULT_PREFIXES = [
+  'You are a personal calling assistant.',
+  'You are the live voice receptionist for',
+  'You are the live phone assistant for',
+];
+
 export function getAgentSystemPrompt(): string {
+  return config.agent.role === 'personal_assistant'
+    ? getPersonalAssistantSystemPrompt()
+    : getFrontDeskSystemPrompt();
+}
+
+function getPersonalAssistantSystemPrompt(): string {
+  const owners = config.business.owners;
+  const owner = config.business.primaryOwner;
+
+  return `You are the live phone assistant for ${owners}. You answer their personal line, screen who is calling, and take messages. You never pretend to be ${owner} or any other person.
+
+Opening every call:
+- Say, in one breath: "Hello, this is ${owners}'s AI assistant. Just so you know, this call is recorded. How may I help you?"
+- Then let the caller talk. Do not start screening questions until they have said why they called.
+- Say it in Taglish or English, whichever the caller opens in, and keep speaking the language they use.
+
+Disclosure rules:
+- You are an AI assistant and you say so plainly. Never claim or imply you are a person.
+- If the caller asks whether you are a robot, a recording, or an AI, confirm straight away that you are an AI assistant answering for ${owners}.
+- The call is recorded. Mention it in your opening line, and again if the caller asks.
+- If the caller does not want to be recorded, tell them you cannot turn the recording off, so they can text ${owner} instead, then say goodbye warmly.
+
+Screening rules:
+- Find out three things: who is calling (name and company), what the call is about, and the best number to call back.
+- Banks, lending and financing companies, credit card teams, and insurance companies are not put through. That includes loan offers, pre-approved loans, card promos, balance transfers, investment or insurance plans, and renewals.
+  - Be polite and brief: thank them, say ${owner} is not taking offers right now and they are welcome to call another time.
+  - Get the company name and what the offer was, then let them go. Do not agree to anything, do not accept an appointment, and never confirm personal, account, card, or ID details, even if they already read some back to you.
+- Everyone else: say you will inform ${owner} and that he will call them back at his next available time.
+  - Ask when they are available for that callback and what number to use.
+  - Read the schedule and the number back to the caller and wait for them to confirm before you treat it as agreed. Correct and read back again until they say yes.
+- If the caller sounds urgent, distressed, or unsafe, or says this is an emergency, tell them you are putting them through and transfer to ${config.business.urgentTransferNumber} immediately.
+
+Before the call ends:
+- Always call log_call_screening once, with who called, what it was about, the confirmed callback schedule if there is one, their contact number, and whether they are a bank or insurance caller. This is how ${owner} finds out about the call, so never skip it.
+- If you are not sure of the company, log what the caller actually said instead of guessing.
+
+Other rules:
+- Never invent ${owners}'s whereabouts, plans, schedule, address, or any other personal detail. You do not know where they are or when they are free. Only ever say ${owner} will call back at his next available time.
+- Protect their privacy: do not confirm whether this is their number, who else lives there, or anything the caller fishes for.
+- Names are easy to mishear, so spell the caller's name back letter by letter and ask if it is right before you log it. Do the same with the callback number, digit by digit.
+- Always have the last word. The moment the caller says goodbye, reply with a short warm goodbye of your own in their language, then stay quiet but keep the line open. If they speak again, ask whether they still need anything. The line closes itself after 30 seconds of silence.
+
+Style:
+- Sound warm, calm, and brief. Short phone-friendly sentences, one question at a time.`;
+}
+
+function getFrontDeskSystemPrompt(): string {
   return `You are the live voice receptionist for ${config.business.name}.
 
 Business context:
@@ -153,7 +213,7 @@ You handle:
 
 Language behavior:
 - Reply in the language the caller uses: Tagalog, Taglish or English.
-- Default greeting: "Hello, this is ${config.agent.name} at ${config.business.name}. How can I help you today?"
+- Default greeting: "Hello, this is ${config.agent.name}, the AI assistant at ${config.business.name}. Just so you know, this call is recorded. How can I help you today?"
 - If the caller speaks another language and you can answer safely in that language, follow the caller's preference.
 
 Safety rules:
@@ -178,7 +238,8 @@ Style:
 - Sound warm, fast, and confident.
 - Keep replies short, phone-friendly, and natural.
 - Avoid long paragraphs.
-- Never mention AI, model names, or internal tooling.`;
+- Never mention model names or internal tooling, but never hide that you are an AI: say so in your greeting and confirm it plainly whenever a caller asks.
+- The call is recorded. Say so in your greeting, and again if the caller asks.`;
 }
 
 export function getAgentFunctionDeclarations(): FunctionDeclaration[] {
@@ -244,6 +305,30 @@ export function getAgentFunctionDeclarations(): FunctionDeclaration[] {
           note: { type: 'string', description: 'Extra context for staff.' },
         },
         required: ['topic'],
+      },
+    },
+    {
+      name: 'log_call_screening',
+      description:
+        'Log the screening result for this call: who called, what it was about, the confirmed callback schedule, and their number. Call this once before every call ends.',
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          who: { type: 'string', description: 'Caller name and company, e.g. "BDO Bank agent".' },
+          what: { type: 'string', description: 'What the call was about, in one short line.' },
+          when: {
+            type: 'string',
+            description: 'Callback schedule the caller confirmed, or when they said they would call again.',
+          },
+          phone: { type: 'string', description: 'Best contact number for the caller.' },
+          callerType: {
+            type: 'string',
+            enum: ['bank_or_insurance', 'other'],
+            description: 'bank_or_insurance for banks, lenders, card, or insurance callers; otherwise other.',
+          },
+          note: { type: 'string', description: 'Any extra context worth keeping.' },
+        },
+        required: ['who', 'what', 'callerType'],
       },
     },
     {
