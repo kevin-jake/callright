@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalizePhone } from './phone-number';
+import { canonicalizeCallerPhone, canonicalizePhone } from './phone-number';
 
 describe('canonicalizePhone', () => {
   it('gives the two forms the live line produced the same key', () => {
@@ -31,5 +31,19 @@ describe('canonicalizePhone', () => {
     expect(canonicalizePhone('', '63')).toBe('');
     expect(canonicalizePhone('unknown', '63')).toBe('');
     expect(canonicalizePhone('++63--976', '63')).toBe('+63976');
+  });
+});
+
+describe('canonicalizeCallerPhone', () => {
+  // oFono reported +639760255475 on one call and 09760255475 on the next, which created a second
+  // contact for the same caller.
+  it('gives both caller id formats the same key', () => {
+    expect(canonicalizeCallerPhone('09760255475')).toBe(canonicalizeCallerPhone('+639760255475'));
+  });
+
+  it('keeps the withheld-number sentinel and anything it cannot parse', () => {
+    expect(canonicalizeCallerPhone('unknown')).toBe('unknown');
+    expect(canonicalizeCallerPhone('')).toBe('');
+    expect(canonicalizeCallerPhone('Private')).toBe('Private');
   });
 });

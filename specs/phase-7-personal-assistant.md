@@ -134,7 +134,14 @@ gave it, and anything shorter than 9 national digits -- extensions, `911` -- is 
 dialled. An unparseable value is returned as its digits, never empty: a number that cannot be
 normalized must still match itself.
 
-Applied at every write and lookup: `normalizePhone()` in tools.ts delegates to it (14 call sites),
+`ensureCallSession()` in index.ts canonicalizes the caller id as the call enters, via
+`canonicalizeCallerPhone()` (which keeps the `unknown` sentinel for a withheld number). That is
+the ingress point: `Call.phone`, the contact row `persistCallSession()` creates, the screening
+block and caller history all read from the session. It is not optional -- oFono reported
+`+639760255475` on one call and `09760255475` on the next, so a provider format change alone made
+the same caller two contacts.
+
+Applied at every other write and lookup too: `normalizePhone()` in tools.ts delegates to it (14 call sites),
 `MemoryService.findContactByPhone()` canonicalizes the provider's caller id, and the dashboard
 routes that write a phone use `ensurePhone`/`optionalPhone`/`canonicalizePhone` from
 `apps/web/src/lib/api.ts`. The web copy is deliberate duplication -- the two apps share a database

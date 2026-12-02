@@ -45,3 +45,14 @@ export function canonicalizePhone(
 
   return digits;
 }
+
+/**
+ * A caller id from a telephony provider. 'unknown' is a sentinel for a withheld number, not a
+ * number, and an unparseable id keeps its original text so two calls from it still match.
+ */
+export function canonicalizeCallerPhone(value: string): string {
+  if (!value || value === 'unknown') {
+    return value;
+  }
+  return canonicalizePhone(value) || value;
+}

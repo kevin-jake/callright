@@ -15,6 +15,7 @@ import { resolveInboundOrgId } from './services/inbound-routing';
 import { MediaStreamUpgradeGuard } from './services/media-stream-upgrade';
 import { redactPhone } from './services/safe-log';
 import { summarizeCallForOwner } from './services/call-summary';
+import { canonicalizeCallerPhone } from './services/phone-number';
 import {
   getDashboardTokenFromRequest,
   verifyDashboardToken,
@@ -610,6 +611,11 @@ async function ensureCallSession(params: {
   billingAuthorizedAt?: Date;
 }): Promise<CallSession> {
   const orgId = params.orgId || config.deployment.defaultOrgId;
+  // The one place a caller id enters the system, so everything downstream -- Call.phone, the
+  // contact row, the screening block, caller history -- sees a single form of the number.
+  // Providers are not consistent: oFono reported +639760255475 on one call and 09760255475 on
+  // the next, which made the same caller two contacts.
+  params = { ...params, phone: canonicalizeCallerPhone(params.phone) };
   const existing = params.providerCallId
     ? findSessionByProviderCallId(params.providerCallId)
     : undefined;
@@ -919,7 +925,7 @@ async function hydrateCallMetadataFromProvider(callSession: CallSession): Promis
   }
 
   let updated = false;
-  const nextPhone = info.from || info.to;
+  const nextPhone = canonicalizeCallerPhone(info.from || info.to || '');
   if (nextPhone && (callSession.phone === 'unknown' || !callSession.phone)) {
     callSession.phone = nextPhone;
     updated = true;
@@ -1111,7 +1117,7 @@ async function handleTwilioStreamMessage(ws: WebSocket, rawData: Buffer): Promis
     }
 
     if ((session.phone === 'unknown' || !session.phone) && phone !== 'unknown') {
-      session.phone = phone;
+      session.phone = canonicalizeCallerPhone(phone);
       await persistCallSession(session).catch((error) => {
         console.error('[Call] Failed to persist stream phone:', error);
       });
@@ -1195,7 +1201,7 @@ async function handlePlivoStreamMessage(ws: WebSocket, rawData: Buffer): Promise
     }
 
     if ((session.phone === 'unknown' || !session.phone) && phone !== 'unknown') {
-      session.phone = phone;
+      session.phone = canonicalizeCallerPhone(phone);
       await persistCallSession(session).catch((error) => {
         console.error('[Call] Failed to persist stream phone:', error);
       });
