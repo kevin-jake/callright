@@ -16,6 +16,7 @@ import { MediaStreamUpgradeGuard } from './services/media-stream-upgrade';
 import { redactPhone } from './services/safe-log';
 import { summarizeCallForOwner } from './services/call-summary';
 import { canonicalizeCallerPhone } from './services/phone-number';
+import { buildWrapUpInstruction, wrapUpAction } from './services/call-wrap-up';
 import {
   getDashboardTokenFromRequest,
   verifyDashboardToken,
@@ -35,6 +36,8 @@ const activeCalls = new Map<string, CallSession>();
 const activeAgents = new Map<string, ReceptionistAgent | OutboundAgent>();
 const liveBridges = new Map<string, GeminiLiveBridge>();
 const liveBridgeIntroductions = new Set<string>();
+// Calls already told to wrap up, so the ten-minute notice is given once and not every sweep.
+const wrapUpAsked = new Set<string>();
 const streamSidToCallId = new Map<string, string>();
 const socketToStreamSids = new Map<WebSocket, Set<string>>();
 const pendingHostedCallStarts = new Map<string, number>();
@@ -774,6 +777,7 @@ async function endCall(callId: string, options?: { hangupProvider?: boolean }): 
   bridge?.close();
   liveBridges.delete(callId);
   liveBridgeIntroductions.delete(callId);
+  wrapUpAsked.delete(callId);
 
   const agent = activeAgents.get(callId);
   if (agent instanceof ReceptionistAgent) {
@@ -1757,6 +1761,35 @@ setInterval(() => {
       createLiveHooks(session).onAction({
         type: 'call_auto_ended',
         description: `Max call duration reached (${config.agent.maxCallDurationMin} min)`,
+        timestamp: new Date().toISOString(),
+      });
+      void endCall(id, { hangupProvider: true });
+      continue;
+    }
+
+    // Ten minutes in, the agent says why it has to go before the line closes. Checked before the
+    // silence window below so a caller who went quiet right after the notice still gets ended by
+    // whichever fires first.
+    const wrap = wrapUpAction(elapsed, wrapUpAsked.has(id));
+    if (wrap === 'ask') {
+      wrapUpAsked.add(id);
+      const bridge = liveBridges.get(id);
+      if (bridge) {
+        console.log(`[Call] Asking call ${id} to wrap up at 10 min`);
+        bridge.sendTextInstruction(buildWrapUpInstruction(config.business.people));
+        createLiveHooks(session).onAction({
+          type: 'call_wrap_up_requested',
+          description: 'Ten minutes reached; agent told to note everything and close the call',
+          timestamp: new Date().toISOString(),
+        });
+      }
+      continue;
+    }
+    if (wrap === 'end') {
+      console.log(`[Call] Auto-ending call ${id} after the 10 min wrap-up`);
+      createLiveHooks(session).onAction({
+        type: 'call_auto_ended',
+        description: 'Closed after the ten-minute wrap-up notice',
         timestamp: new Date().toISOString(),
       });
       void endCall(id, { hangupProvider: true });

@@ -81,6 +81,29 @@ number to reach you back?" in a single turn, and callers answered one part and d
 
 ## 4. Screening
 
+The order matters: **interview, then decline.** The owners want to know what was pitched, not just
+that somebody pitched, so the agent collects the caller's name, company, which person they are
+calling for, the terms of the offer and their number -- a question or two per turn -- logs it, and
+only then says nobody here is taking offers. Interviewing is explicitly not agreeing: it never
+accepts an offer or an appointment and never confirms account, card or ID details.
+
+A recording is exempt. An unbroken monologue with "press 1 for" cannot answer questions, so the
+agent logs what it heard, presses nothing, and stops talking -- the 30 s silence window closes the
+line. That is what the Union Bank EasyCash robocall did on 2026-12-05.
+
+The agent never says goodbye first. It says its piece and leaves the line open, because ending the
+call belongs to the caller; when they do say goodbye it answers warmly and then waits out the
+silence window. The one exception is the ten-minute wrap-up below.
+
+### The ten-minute wrap-up
+
+A live model has no clock, so this cannot be a prompt rule alone. `services/call-wrap-up.ts`
+decides and the 5 s sweep in index.ts acts: at ten minutes it sends the agent a text instruction
+to say it has everything, will note it down, and has to end the call (`call_wrap_up_requested`),
+then closes the line 45 s later (`call_auto_ended`). The prompt tells the agent to expect that
+cue and to treat it as the only time it ends a call itself. `MAX_CALL_DURATION_MIN` stays behind
+it as the hard backstop, so nobody gets cut off mid-sentence by the cap any more.
+
 Bank, lending, card and insurance callers are told now is not a good time and that they may call
 another time -- politely, with no details confirmed and nothing agreed. Everyone else is told the
 owner will call them back; the agent asks for their availability and number, reads both back, and
