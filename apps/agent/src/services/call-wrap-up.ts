@@ -20,10 +20,20 @@ export function wrapUpAction(ageMs: number, alreadyAsked: boolean): WrapUpAction
   return ageMs >= WRAP_UP_AFTER_MS ? 'ask' : 'none';
 }
 
-export function buildWrapUpInstruction(people: string[]): string {
-  const names = people.length > 1
-    ? `${people.slice(0, -1).join(', ')} and ${people[people.length - 1]}`
-    : people[0] || 'the household';
+/** The name off the screening block's "For:" line, when the agent has already logged one. */
+export function forPersonFromOutcome(outcome?: string | null): string {
+  const line = (outcome ?? '').split('\n').find((entry) => entry.startsWith('For:'));
+  const name = line ? line.slice(4).trim() : '';
+  return name.toLowerCase() === 'unclear' ? '' : name;
+}
 
-  return `You have now been on this call for ten minutes. In the caller's language, tell them you have what you need, that you will note everything down for ${names}, and that you have to end the call here. Two short sentences. Do not ask anything further and do not wait for them to say goodbye this time.`;
+export function buildWrapUpInstruction(forPerson?: string): string {
+  const who = forPerson?.trim();
+  // Only the person the call is actually for. Reciting the whole household at a caller tells them
+  // who else lives here, and it is not what they asked about.
+  const notes = who
+    ? `that you will note everything down for ${who}`
+    : 'that you will note everything down for the person they are calling for, naming that person only if they told you who it is';
+
+  return `You have now been on this call for ten minutes. In the caller's language, tell them you have what you need, ${notes}, and that you have to end the call here. Two short sentences. Do not ask anything further and do not wait for them to say goodbye this time.`;
 }

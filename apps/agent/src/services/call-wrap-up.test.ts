@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildWrapUpInstruction,
+  forPersonFromOutcome,
   wrapUpAction,
   WRAP_UP_AFTER_MS,
   WRAP_UP_GRACE_MS,
@@ -29,12 +30,34 @@ describe('wrapUpAction', () => {
 });
 
 describe('buildWrapUpInstruction', () => {
-  it('names everyone the notes are for', () => {
-    expect(buildWrapUpInstruction(['Kevin Jake', 'Sheena'])).toContain('Kevin Jake and Sheena');
+  // A caller hears only the name their call is for; the household is not read out to them.
+  it('names only the person the call is for', () => {
+    const forSheena = buildWrapUpInstruction('Sheena');
+    expect(forSheena).toContain('for Sheena');
+    expect(forSheena).not.toContain('Kevin Jake');
+
+    const forKevin = buildWrapUpInstruction('Kevin Jake');
+    expect(forKevin).toContain('for Kevin Jake');
+    expect(forKevin).not.toContain('Sheena');
   });
 
-  it('holds up with one person, or none configured', () => {
-    expect(buildWrapUpInstruction(['Kevin Jake'])).toContain('for Kevin Jake');
-    expect(buildWrapUpInstruction([])).toContain('the household');
+  it('names nobody when the call never said who it was for', () => {
+    const vague = buildWrapUpInstruction();
+    expect(vague).toContain('the person they are calling for');
+    expect(vague).not.toContain('Kevin Jake');
+    expect(vague).not.toContain('Sheena');
+  });
+});
+
+describe('forPersonFromOutcome', () => {
+  it('reads the name off a logged screening block', () => {
+    expect(forPersonFromOutcome('For: Sheena\nWho: BPI agent\nWhat: loan')).toBe('Sheena');
+  });
+
+  it('treats an unclear or missing block as nobody', () => {
+    expect(forPersonFromOutcome('For: unclear\nWho: robocall')).toBe('');
+    expect(forPersonFromOutcome('Who: someone')).toBe('');
+    expect(forPersonFromOutcome(null)).toBe('');
+    expect(forPersonFromOutcome(undefined)).toBe('');
   });
 });

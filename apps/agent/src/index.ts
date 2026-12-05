@@ -16,7 +16,7 @@ import { MediaStreamUpgradeGuard } from './services/media-stream-upgrade';
 import { redactPhone } from './services/safe-log';
 import { summarizeCallForOwner } from './services/call-summary';
 import { canonicalizeCallerPhone } from './services/phone-number';
-import { buildWrapUpInstruction, wrapUpAction } from './services/call-wrap-up';
+import { buildWrapUpInstruction, forPersonFromOutcome, wrapUpAction } from './services/call-wrap-up';
 import {
   getDashboardTokenFromRequest,
   verifyDashboardToken,
@@ -1776,7 +1776,7 @@ setInterval(() => {
       const bridge = liveBridges.get(id);
       if (bridge) {
         console.log(`[Call] Asking call ${id} to wrap up at 10 min`);
-        bridge.sendTextInstruction(buildWrapUpInstruction(config.business.people));
+        bridge.sendTextInstruction(buildWrapUpInstruction(forPersonFromOutcome(session.outcome)));
         createLiveHooks(session).onAction({
           type: 'call_wrap_up_requested',
           description: 'Ten minutes reached; agent told to note everything and close the call',
