@@ -228,6 +228,46 @@ and rewrites the old number on calls, appointments and approvals. Run against th
 2026-12-02: 4 contacts became 3, "Cerise from BDO Bank" folded into "Kristine Casala", and her
 call history went from 11 + 2 to 13 with both memories intact. Backup first; there is no undo.
 
+## Running it as a service
+
+Phase 6 wanted systemd units; `ops/phone-line/` is the phone line's. It is a **user** unit, not a
+system one: the HFP source and sink are PipeWire nodes that exist only in this user's audio
+session and oFono is reached over the user's D-Bus, so root cannot see either.
+
+```
+cp ops/phone-line/systemd/voice-agent-phone.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now voice-agent-phone.service
+sudo loginctl enable-linger omega      # survive logout and start at boot
+```
+
+`systemctl --user status voice-agent-phone`, `journalctl --user -u voice-agent-phone -f`,
+`systemctl --user restart|stop voice-agent-phone`.
+
+`ops/phone-line/start.sh` derives the repo root from its own path, so the unit needs editing only
+if the checkout moves. Three things it does that are easy to get wrong, each learned the hard way
+on the first install:
+
+- **`.env` comes from the machine, not the branch.** It is gitignored, so a git worktree has none;
+  the first start came up without `GEMINI_API_KEY` and quietly forwarded every call. The script
+  prefers the checkout's `.env`, falls back to `~/callright/apps/agent/.env`, and says which it
+  used.
+- **The line's own settings are forced, not defaulted.** `.env` still carries
+  `AGENT_ROLE=generic_business_frontdesk`; letting it win started the service as a receptionist,
+  which also rewrote the stored prompt to the front-desk one. The script sets `AGENT_ROLE`,
+  `TELEPHONY_PROVIDER`, `PHONE_CALL_CONTROL`, the recording dir and the SQLite path after sourcing
+  `.env`. A restart with the right role repairs the stored prompt.
+- **`DATABASE_URL` from `.env` is not usable here.** It is relative to the checkout, and a
+  worktree has no `dev.db`, so the script points `AGENT_SQLITE_DATABASE_URL` at the dashboard's
+  database absolutely.
+- `StartLimitBurst` / `StartLimitIntervalSec` belong in `[Unit]`; under `[Service]` this systemd
+  silently ignores them.
+
+Verified 2026-12-06: `kill -9` on the main PID brought it back in under 15 s (`NRestarts=1`) with
+the line ready again. The service runs from the worktree path, which is fine while the worktree
+exists -- **keep it when prompted at session exit**, or re-point `ExecStart` after merging the
+branch.
+
 ## To verify on the live line
 
 - [ ] Opening line names `ASSISTANT_NAME`, says AI assistant and recorded, in Taglish.

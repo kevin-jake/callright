@@ -1,0 +1,27 @@
+[Unit]
+Description=Voice agent phone line (Bluetooth HFP, inbound)
+Documentation=file:///home/omega/callright/specs/phase-7-personal-assistant.md
+# A user unit, not a system one: the HFP source and sink are PipeWire nodes that exist only in
+# this user's audio session, and oFono is reached over the user's D-Bus. Root cannot see either.
+After=pipewire.service
+Wants=pipewire.service
+# A crash loop should not spin: ten restarts in five minutes and systemd gives up until a manual
+# start. The agent's own Bluetooth retry loop handles the phone being away, so repeated restarts
+# mean something worse. These two keys belong in [Unit]; systemd ignores them under [Service].
+StartLimitBurst=10
+StartLimitIntervalSec=300
+
+[Service]
+Type=simple
+# ExecStart derives the repo root from its own path, so this unit needs no editing if the
+# checkout moves -- only this line changes.
+ExecStart=/usr/bin/env bash %h/callright/.claude/worktrees/personal-assistant-screening/ops/phone-line/start.sh
+Restart=always
+RestartSec=5
+# Keep call audio responsive when the box is under load; the Gemini bridge drops frames if the
+# event loop is starved.
+Nice=-5
+SyslogIdentifier=voice-agent-phone
+
+[Install]
+WantedBy=default.target
