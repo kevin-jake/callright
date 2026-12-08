@@ -347,6 +347,12 @@ export const config = {
     model: process.env.GEMINI_MODEL || 'gemini-flash-lite-latest',
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-3.1-flash-live-preview',
     languageCode: process.env.GEMINI_LANGUAGE_CODE || 'en-US',
+    // Pins the live session's language. inputAudioTranscription.languageCodes would be the
+    // direct way to steer transcription, but the SDK rejects it outright ("languageCodes
+    // parameter is not supported in Gemini API") -- it is Vertex-only. This is the only language
+    // knob the Gemini API path accepts, and it is opt-in: sending nothing is what the line has
+    // always done, and its Taglish works, so an empty value must not become en-US by default.
+    sessionLanguage: process.env.GEMINI_SESSION_LANGUAGE || '',
     voiceName: process.env.GEMINI_VOICE_NAME || 'Kore',
     inputSampleRate: parseInt(process.env.GEMINI_INPUT_SAMPLE_RATE || '16000', 10),
     outputSampleRate: parseInt(process.env.GEMINI_OUTPUT_SAMPLE_RATE || '24000', 10),
