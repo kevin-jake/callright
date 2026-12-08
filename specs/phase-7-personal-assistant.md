@@ -248,6 +248,37 @@ which is why the action trail looked healthy. A second fault hid behind it: the 
 `gemini-2.5-flash` had become "no longer available to new users" (404), silently degrading the
 fallback summaries, so `GEMINI_MODEL` now defaults to the `gemini-flash-lite-latest` alias.
 
+## Results (2026-12-08, two failures in one evening)
+
+**Silent answered calls -- an invalidated API key.** Five callers were answered and heard nothing
+for 30 s each between 12-06 17:39 and 12-08 21:55. `gemini_live_connected` appears in every one of
+those call logs because it fires when the socket opens, before Google rejects the auth, so the
+action trail looked healthy. A direct probe returned `401 ACCESS_TOKEN_TYPE_UNSUPPORTED`. See "The
+Gemini key is verified, not assumed" above for the guard that now catches this.
+
+**`Answer` hanging -- a wedged BlueZ, not oFono.** `org.ofono.VoiceCall Answer` returned
+`killed: true, signal: SIGTERM`, meaning oFono never replied and the 10 s `execFile` timeout killed
+it; the same state made the HFP audio nodes miss their 8 s window on four earlier calls. The modem
+looked perfect throughout (`Powered: True`, `Online: True`, `Handsfree` present) and oFono *did*
+see the incoming call. Every reconnect returned `org.bluez.Error.InProgress br-connection-busy`.
+What did **not** clear it: `rfkill unblock`, `bluetoothctl power off/on`, stopping the agent to
+rule out a race, and `systemctl restart ofono`. What did: **`systemctl restart bluetooth`**. Start
+there next time that error appears.
+
+**Mutual gibberish -- a codec change.** Both directions became unintelligible while levels stayed
+normal. The measurement that found it: zero-crossing rate on the caller channel had **halved**
+(513-652 against 934-1093 on every working call) while the agent channel was untouched -- 16 kHz
+audio written as 8 kHz, stretched to half speed. The handset had begun negotiating mSBC wideband
+instead of CVSD, so `pw-cat --rate 8000` no longer matched the node, and our 8 kHz playback
+reached the caller at double speed. Ruled out first: level (speech RMS 1262, normal) and echo (the
+channels are negatively correlated, with 10 s of caller-loud-alone). `PHONE_SCO_RATE` now carries
+the link's rate and `phone-runtime.ts` converts at both edges.
+
+Unverified: `PHONE_SCO_RATE=16000` is set from that measurement but has not yet carried a live
+call. Re-measure the caller ZCR on the next one -- about 1000 means fixed, about 2000 means the
+link was narrowband after all. The handset chooses the codec per call, so if it flaps this needs
+detection (read the node's rate from `pw-dump` at answer time) rather than a fixed setting.
+
 ## Running it as a service
 
 Phase 6 wanted systemd units; `ops/phone-line/` is the phone line's. It is a **user** unit, not a
