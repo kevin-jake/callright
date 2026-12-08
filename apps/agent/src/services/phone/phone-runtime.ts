@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { config } from '../../config';
-import { decodeTwilioMulaw, encodeTwilioMulaw } from '../audio';
+import { decodeTwilioMulaw, encodeTwilioMulaw, resamplePcm16 } from '../audio';
 import { defaultCallControl, type CallControl, type PhoneCallState } from './call-control';
 
 export type { PhoneCallState } from './call-control';
@@ -46,8 +46,11 @@ export interface PhoneDeps {
 }
 
 const POLL_MS = 500;
+// What the agent, the Gemini bridge and the recorder all speak. The Bluetooth link may run at a
+// different rate (config.phone.scoRate), so this layer converts at both edges.
 const SAMPLE_RATE = 8000;
-const FRAME_BYTES = (SAMPLE_RATE / 50) * 2; // 20 ms of 16-bit mono
+const LINK_RATE = config.phone.scoRate || SAMPLE_RATE;
+const FRAME_BYTES = (LINK_RATE / 50) * 2; // 20 ms of 16-bit mono at the link's rate; see linkFrameBytes()
 const NODE_WAIT_MS = 8000; // SCO comes up a second or two after answering
 // SCO is constant-bitrate, so a silent caller still delivers frames and "no bytes at all" can
 // only mean the link is gone. Counted in polls, not milliseconds, so the guard needs no clock.
@@ -63,6 +66,27 @@ const LINK_DOWN_ALERT_ATTEMPT = 2; // alert once a retry has already failed, not
 // shortcut: audio hops through 8 kHz mulaw so the Gemini bridge is reused unchanged. Phase 2
 // measured the link doing 16 kHz with mSBC, so this now throws away half the band before Gemini;
 // switch to 16 kHz PCM straight in if Taglish recognition disappoints.
+
+/**
+ * One captured 20 ms frame, converted to the 8 kHz mulaw everything above this layer speaks.
+ * The link may be CVSD (8 kHz) or mSBC (16 kHz) and the handset chooses per call, so the rate is
+ * a parameter rather than an assumption: reading 16 kHz as 8 kHz halves the caller's pitch and
+ * the recognizer hears nothing it can use, at a level that looks perfectly healthy.
+ */
+export function linkFrameToMulaw(frame: Buffer, linkRate = LINK_RATE): string {
+  const pcm8k = linkRate === SAMPLE_RATE ? frame : resamplePcm16(frame, linkRate, SAMPLE_RATE);
+  return encodeTwilioMulaw(pcm8k);
+}
+
+/** The agent's 8 kHz speech, converted up to whatever the link runs at before playback. */
+export function agentPcmForLink(pcm8k: Buffer, linkRate = LINK_RATE): Buffer {
+  return linkRate === SAMPLE_RATE ? pcm8k : resamplePcm16(pcm8k, SAMPLE_RATE, linkRate);
+}
+
+/** Bytes in one 20 ms frame at the link's rate. */
+export function linkFrameBytes(linkRate = LINK_RATE): number {
+  return (linkRate / 50) * 2;
+}
 
 /**
  * The phone's address out of `bluetoothctl devices Paired`. Android reconnects to a paired
@@ -115,7 +139,7 @@ function spawnAudio(kind: 'record' | 'play', node: string): ChildProcess {
     kind === 'record' ? '-r' : '-p',
     '--raw',
     '--target', node,
-    '--rate', String(SAMPLE_RATE),
+    '--rate', String(LINK_RATE),
     '--channels', '1',
     '--format', 's16',
     '--latency', '20ms',
@@ -467,7 +491,7 @@ export class PhoneLineRuntime {
         const frame = buffered.subarray(0, FRAME_BYTES);
         buffered = buffered.subarray(FRAME_BYTES);
         if (this.call === call) {
-          this.handlers.onAudioFrame({ providerCallId: call.id, mulawBase64: encodeTwilioMulaw(frame) });
+          this.handlers.onAudioFrame({ providerCallId: call.id, mulawBase64: linkFrameToMulaw(frame) });
         }
       }
     });
@@ -477,7 +501,8 @@ export class PhoneLineRuntime {
     });
   }
 
-  private play(call: ActiveCall, pcm: Buffer): void {
+  private play(call: ActiveCall, pcm8k: Buffer): void {
+    const pcm = agentPcmForLink(pcm8k);
     if (!call.player) {
       const player = this.deps.spawnAudio('play', call.sink);
       player.on('error', (error) => {

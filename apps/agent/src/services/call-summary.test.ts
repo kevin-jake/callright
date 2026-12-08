@@ -50,7 +50,7 @@ describe('summarizeCallForOwner', () => {
     );
 
     expect(block).toBe(
-      'For: Unclear\nWho: +639170000000\nWhat: Hi, this is Ramon the aircon technician, can he call me back?\nWhen: Not given\nContact Number: +639170000000',
+      'For: Unclear\nWho: Unknown caller\nWhat: Hi, this is Ramon the aircon technician, can he call me back?\nWhen: Not given\nContact Number: +639170000000',
     );
     expect(block.split('\n')).toHaveLength(5);
     expect(block).not.toContain('Of course, what time are you free?');
@@ -75,6 +75,33 @@ describe('summarizeCallForOwner', () => {
     expect(buildOwnerBlock({ who: '', what: '', when: '', phone: '' })).toBe(
       'For: Unclear\nWho: Unknown caller\nWhat: Not clear from the call\nWhen: Not given\nContact Number: Unknown',
     );
+  });
+
+  // The live line pushed "Who: 550538324" for a caller who never spoke; the number is already on
+  // the Contact Number line, so as a name it is just noise.
+  it('does not pass the caller number off as a name', async () => {
+    const spy = geminiReply(
+      'For: Unclear\nWho: 550538324\nWhat: Nothing said\nWhen: Not given\nContact Number: +639550538324',
+    );
+
+    const block = await withApiKey('key', () =>
+      summarizeCallForOwner({ transcript: TRANSCRIPT, phone: '+639550538324' }, spy),
+    );
+
+    expect(block).toContain('Who: Unknown caller');
+    expect(block).toContain('Contact Number: +639550538324');
+  });
+
+  it('keeps a real name that happens to sit next to a number', async () => {
+    const spy = geminiReply(
+      'For: Sheena\nWho: Ramon (0917 555 0123)\nWhat: Aircon\nWhen: Not given\nContact Number: +639175550123',
+    );
+
+    const block = await withApiKey('key', () =>
+      summarizeCallForOwner({ transcript: TRANSCRIPT, phone: '+639175550123' }, spy),
+    );
+
+    expect(block).toContain('Who: Ramon (0917 555 0123)');
   });
 
   it('fills in an Unclear For line when the model omits it', async () => {

@@ -27,6 +27,19 @@ export function buildOwnerBlock(fields: {
   ].join('\n');
 }
 
+/**
+ * A "name" that is really just the caller's number carries nothing: the block already has a
+ * Contact Number line. The live line sent "Who: 550538324" for a caller who never spoke.
+ */
+function isJustANumber(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && /^[+()\d\s.-]+$/.test(trimmed);
+}
+
+function nameOrUnknown(value: string): string {
+  return !value.trim() || isJustANumber(value) ? 'Unknown caller' : value.trim();
+}
+
 /** First thing the caller said, capped -- the honest answer when the model is unavailable. */
 function firstCallerLine(transcript: TranscriptLine[]): string {
   const line = transcript.find((entry) => entry.speaker === 'human');
@@ -44,7 +57,7 @@ export async function summarizeCallForOwner(
   const { transcript, phone } = params;
   const fallback = () =>
     buildOwnerBlock({
-      who: params.contactName && params.contactName !== phone ? params.contactName : phone,
+      who: nameOrUnknown(params.contactName ?? ''),
       what: firstCallerLine(transcript) || 'No conversation captured',
       when: '',
       phone,
@@ -117,7 +130,11 @@ ${conversation}`,
       lines.unshift('For: Unclear');
     }
 
-    return lines.join('\n');
+    return lines
+      .map((line) =>
+        line.startsWith('Who:') ? `Who: ${nameOrUnknown(line.slice(4))}` : line,
+      )
+      .join('\n');
   } catch (error) {
     console.error(
       '[CallSummary] generateContent failed:',

@@ -431,6 +431,11 @@ export const config = {
     // See specs/phase-2-audio-loop.md.
     audioSource: process.env.PHONE_AUDIO_SOURCE || '',
     audioSink: process.env.PHONE_AUDIO_SINK || '',
+    // The SCO link's sample rate. CVSD is 8 kHz, mSBC (wideband) is 16 kHz, and the handset
+    // picks per call -- a codec change is what broke audio in both directions on 2026-12-08:
+    // captured 16 kHz read as 8 kHz halves the caller's pitch, and our 8 kHz playback comes out
+    // double speed at the other end. Everything above this layer stays 8 kHz mulaw.
+    scoRate: optionalInt(process.env.PHONE_SCO_RATE, 8000),
     // Answered minutes per day before the line stops answering and calls forward instead.
     dailyMinutesCap: parseInt(process.env.PHONE_DAILY_MINUTES_CAP || '60', 10),
     // Dial code for numbers saved in national form, so 09171234567 and +639171234567 are one
