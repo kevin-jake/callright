@@ -342,7 +342,9 @@ export const config = {
   },
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || '',
-    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    // An alias, not a pinned version: gemini-2.5-flash started returning 404 "no longer
+    // available to new users" on a fresh key, which silently degraded the call summaries.
+    model: process.env.GEMINI_MODEL || 'gemini-flash-lite-latest',
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-3.1-flash-live-preview',
     languageCode: process.env.GEMINI_LANGUAGE_CODE || 'en-US',
     voiceName: process.env.GEMINI_VOICE_NAME || 'Kore',
