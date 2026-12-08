@@ -228,6 +228,26 @@ and rewrites the old number on calls, appointments and approvals. Run against th
 2026-12-02: 4 contacts became 3, "Cerise from BDO Bank" folded into "Kristine Casala", and her
 call history went from 11 + 2 to 13 with both memories intact. Backup first; there is no undo.
 
+## The Gemini key is verified, not assumed
+
+`services/gemini-health.ts` fetches the live model and gates answering on the answer. A rejected
+key (401), a retired live model (404), exhausted quota (429) and an unreachable API all count as
+failures, and all make `onCallScreen` return `ignore` -- the phone keeps ringing so carrier
+forwarding takes the call to a human. Failing closed is deliberate: with no live session an
+answered call is a silent one, and the caller's carrier never forwards a call that was picked up.
+
+Checked at startup (the banner prints `Gemini key: verified` or `UNUSABLE -- <reason>`) **and
+every ten minutes**, because the key that caused this broke while the process was already
+running -- a startup-only check would have passed and changed nothing. One Telegram per
+transition, not per check.
+
+The incident, 2026-12-06 to 12-08: the key started returning 401 after the last good call, so
+five callers were answered and heard nothing for 30 s each. `gemini_live_connected` appears in
+every one of those call logs -- it fires when the socket opens, before Google rejects the auth,
+which is why the action trail looked healthy. A second fault hid behind it: the pinned text model
+`gemini-2.5-flash` had become "no longer available to new users" (404), silently degrading the
+fallback summaries, so `GEMINI_MODEL` now defaults to the `gemini-flash-lite-latest` alias.
+
 ## Running it as a service
 
 Phase 6 wanted systemd units; `ops/phone-line/` is the phone line's. It is a **user** unit, not a

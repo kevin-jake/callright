@@ -18,6 +18,13 @@ import { summarizeCallForOwner } from './services/call-summary';
 import { canonicalizeCallerPhone } from './services/phone-number';
 import { buildWrapUpInstruction, forPersonFromOutcome, wrapUpAction } from './services/call-wrap-up';
 import {
+  getGeminiHealth,
+  refreshGeminiHealth,
+  shouldLeaveCallsToForwarding,
+  startGeminiHealthWatch,
+  type GeminiHealth,
+} from './services/gemini-health';
+import {
   getDashboardTokenFromRequest,
   verifyDashboardToken,
   verifyRequestOrigin,
@@ -1359,6 +1366,15 @@ const liveCallHandlers: PhoneRuntimeHandlers = {
       console.log(`[Phone] Rejecting blocked number ${redactPhone(phone)}`);
       return 'reject';
     }
+    // A key that cannot open a live session means an answered call is a silent one, so the
+    // phone keeps ringing and the carrier's forwarding rule takes it to a human instead.
+    if (shouldLeaveCallsToForwarding()) {
+      console.log(
+        `[Phone] Gemini unavailable (${(getGeminiHealth() as { reason?: string })?.reason}); leaving the call to forwarding`,
+      );
+      return 'ignore';
+    }
+
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const today = await prisma.call.aggregate({
@@ -1819,12 +1835,37 @@ setInterval(() => {
   });
 }, 5 * 60 * 1000).unref();
 
+/**
+ * One alert per outage, not one per check: an invalid key stops the line answering, and that is
+ * worth a push the moment it happens rather than the next time somebody tries to call.
+ */
+function announceGeminiHealth(health: GeminiHealth, previous: GeminiHealth | null): void {
+  const title = health.ok
+    ? 'Gemini is reachable again; the line is answering'
+    : 'Gemini is unavailable; calls are forwarding instead of being answered';
+  const body = health.ok
+    ? 'The agent can open live sessions again.'
+    : `${health.reason}. Until this is fixed the phone keeps ringing so your carrier forwards the call.`;
+
+  console.log(health.ok ? `[Gemini] ${title}` : `[Gemini] ${title} -- ${health.reason}`);
+  if (previous !== null || !health.ok) {
+    void new ToolService().notify('gemini_health', title, body).catch((error) => {
+      console.error('[Gemini] Failed to notify owner of health change:', error);
+    });
+  }
+}
+
 server.listen(config.server.port, async () => {
   await reconcileStaleCallRows();
   await ensureAgentConfig();
   await flushPendingHostedUsageEvents().catch((error) => {
     console.error('[Billing] Failed to flush pending hosted usage on startup:', error);
   });
+  // Before the line starts answering: a key that cannot open a live session must divert calls,
+  // not swallow them. Re-checked on a timer because this key broke mid-run, not at boot.
+  const geminiHealth = await refreshGeminiHealth(announceGeminiHealth);
+  startGeminiHealthWatch(announceGeminiHealth);
+
   await asteriskRuntime?.start();
   await phoneRuntime?.start();
   const telephonyStatus = getRuntimeTelephonyStatus();
@@ -1846,6 +1887,7 @@ server.listen(config.server.port, async () => {
   console.log(`  Business: ${config.business.name}`);
   console.log(`  Mode:  ${config.gemini.apiKey ? `LIVE (${config.gemini.liveModel})` : 'SIMULATION (no GEMINI_API_KEY)'}`);
   console.log(`  Telephony status: ${telephonyStatus.message}`);
+  console.log(`  Gemini key: ${geminiHealth.ok ? 'verified' : `UNUSABLE -- ${geminiHealth.reason}`}`);
   if (telephony.getProvider() === 'phone') {
     console.log(`  Webhook: not used (${config.phone.callControl} phone runtime)`);
   } else if (telephony.getProvider() === 'asterisk') {
